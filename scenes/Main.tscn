@@ -1,0 +1,201 @@
+[gd_scene format=3 uid="uid://sfyne86gwam8"]
+
+[ext_resource type="Script" uid="uid://bntp8p6vfx52w" path="res://scripts/player/PlayerController.gd" id="1_player"]
+[ext_resource type="Script" uid="uid://dwcjc3fiq8uex" path="res://scripts/ui/SpellbookDrawer.gd" id="2_book"]
+[ext_resource type="Script" uid="uid://676x1toq5yxq" path="res://scripts/ui/TacticalMap.gd" id="3_map"]
+[ext_resource type="Script" uid="uid://dhw8mw6y0r6t1" path="res://scripts/world/SpellEffects.gd" id="5_fx"]
+[ext_resource type="Script" uid="uid://dk3gdsu5ki7g8" path="res://scripts/ui/DiegeticSurface.gd" id="6_surface"]
+[ext_resource type="Script" uid="uid://b64pulw607ll1" path="res://scripts/world/TowerParapet.gd" id="7_parapet"]
+[ext_resource type="PackedScene" uid="uid://cfy8562ei2y50" path="res://assets/models/book_left_hand.glb" id="8_bookmodel"]
+[ext_resource type="PackedScene" uid="uid://coo5k18cg4ujm" path="res://assets/models/terrain.glb" id="9_terrain"]
+[ext_resource type="PackedScene" path="res://scenes/units/Footman.tscn" id="10_footman"]
+[ext_resource type="PackedScene" path="res://scenes/units/Archer.tscn" id="11_archer"]
+[ext_resource type="Script" uid="uid://smu2kjkvuhby" path="res://scripts/world/UnitSpawner.gd" id="12_spawner"]
+[ext_resource type="Script" uid="uid://q5tcp72r5j72" path="res://scripts/ui/DebugSpawnPanel.gd" id="13_debug"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
+sky_top_color = Color(0.29, 0.42, 0.58, 1)
+sky_horizon_color = Color(0.93, 0.78, 0.6, 1)
+sky_curve = 0.18
+ground_bottom_color = Color(0.3, 0.27, 0.24, 1)
+ground_horizon_color = Color(0.93, 0.78, 0.6, 1)
+ground_curve = 0.08
+sun_angle_max = 24.0
+sun_curve = 0.08
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("SkyMaterial_1")
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+ambient_light_source = 3
+ambient_light_energy = 0.3
+tonemap_mode = 2
+fog_enabled = true
+fog_light_color = Color(0.86, 0.78, 0.66, 1)
+fog_light_energy = 0.9
+fog_sun_scatter = 0.2
+fog_density = 0.00055
+fog_aerial_perspective = 0.12
+fog_sky_affect = 0.0
+
+[sub_resource type="StandardMaterial3D" id="Material_stone"]
+albedo_color = Color(0.6, 0.56, 0.48, 1)
+roughness = 0.93
+
+[sub_resource type="CylinderMesh" id="Mesh_tower"]
+material = SubResource("Material_stone")
+top_radius = 5.4
+bottom_radius = 6.8
+height = 30.0
+radial_segments = 24
+
+[node name="Main" type="Node3D" unique_id=3797195]
+
+[node name="World" type="Node3D" parent="." unique_id=1085294347]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="World" unique_id=2144280875]
+environment = SubResource("Environment_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="World" unique_id=828416930]
+transform = Transform3D(-0.9659258, -0.06698732, 0.2500001, 0, 0.9659258, 0.25881904, -0.25881913, 0.25, -0.93301266, 0, 60, 0)
+light_color = Color(1, 0.91, 0.78, 1)
+light_energy = 1.05
+shadow_enabled = true
+
+[node name="Battlefield" parent="World" unique_id=2112965478 instance=ExtResource("9_terrain")]
+
+[node name="TowerRig" type="Node3D" parent="World" unique_id=1059255933]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 80)
+
+[node name="TowerShaft" type="MeshInstance3D" parent="World/TowerRig" unique_id=201107551]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 15, 0)
+mesh = SubResource("Mesh_tower")
+
+[node name="Parapet" type="Node3D" parent="World/TowerRig" unique_id=1073067961]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
+script = ExtResource("7_parapet")
+wall_height = 0.85
+stone_color = Color(0.6, 0.55, 0.47, 1)
+
+[node name="Player" type="Node3D" parent="World/TowerRig" unique_id=1924961255 node_paths=PackedStringArray("camera", "camera_pivot", "spellbook_surface", "map_surface", "reticle")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 32.2, -3.6)
+script = ExtResource("1_player")
+camera = NodePath("CameraPivot/Camera3D")
+camera_pivot = NodePath("CameraPivot")
+spellbook_surface = NodePath("CameraPivot/Camera3D/SpellbookSurface")
+map_surface = NodePath("CameraPivot/Camera3D/MapSurface")
+reticle = NodePath("../../../UI/HUD/Reticle")
+
+[node name="CameraPivot" type="Node3D" parent="World/TowerRig/Player" unique_id=1173170610]
+transform = Transform3D(1, 0, 0, 0, 0.9135454, 0.40673664, 0, -0.40673664, 0.9135454, 0, 0, 0)
+
+[node name="Camera3D" type="Camera3D" parent="World/TowerRig/Player/CameraPivot" unique_id=668321514]
+current = true
+fov = 70.0
+near = 0.02
+far = 3000.0
+
+[node name="SpellbookSurface" type="Area3D" parent="World/TowerRig/Player/CameraPivot/Camera3D" unique_id=896397490 node_paths=PackedStringArray("viewport")]
+transform = Transform3D(0.9962181, -0.006322209, 0.08665803, -0.04338848, 0.8279014, 0.5591929, -0.07527964, -0.560838, 0.8244961, -0.3, -0.02, -0.52)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("6_surface")
+viewport = NodePath("SpellbookViewport")
+stowed_offset = Vector3(-0.02, -0.34, 0)
+stowed_rotation = Vector3(-16, 0, 4)
+start_stowed = true
+
+[node name="SpellbookViewport" type="SubViewport" parent="World/TowerRig/Player/CameraPivot/Camera3D/SpellbookSurface" unique_id=1899513531]
+size = Vector2i(512, 336)
+render_target_update_mode = 4
+
+[node name="SpellbookPage" type="Control" parent="World/TowerRig/Player/CameraPivot/Camera3D/SpellbookSurface/SpellbookViewport" unique_id=1309544261]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("2_book")
+rune_preview_height = 48.0
+
+[node name="BookModel" parent="World/TowerRig/Player/CameraPivot/Camera3D/SpellbookSurface" unique_id=1560599477 instance=ExtResource("8_bookmodel")]
+
+[node name="MapSurface" type="Area3D" parent="World/TowerRig/Player/CameraPivot/Camera3D" unique_id=276761277 node_paths=PackedStringArray("viewport")]
+transform = Transform3D(0.9612617, 0.23375374, -0.14606555, 0, 0.52991927, 0.8480481, 0.27563736, -0.81519616, 0.50939107, 0.26, -0.19, -0.46)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("6_surface")
+size = Vector2(0.3, 0.3)
+viewport = NodePath("MapViewport")
+
+[node name="MapViewport" type="SubViewport" parent="World/TowerRig/Player/CameraPivot/Camera3D/MapSurface" unique_id=243742502]
+render_target_update_mode = 4
+
+[node name="MapPaper" type="Control" parent="World/TowerRig/Player/CameraPivot/Camera3D/MapSurface/MapViewport" unique_id=488259167 node_paths=PackedStringArray("camera")]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("3_map")
+camera = NodePath("../../..")
+
+[node name="Units" type="Node3D" parent="World" unique_id=1552387798]
+
+[node name="Projectiles" type="Node3D" parent="World" unique_id=482487426 groups=["projectile_root"]]
+
+[node name="UnitSpawner" type="Node3D" parent="World" unique_id=1097365269 node_paths=PackedStringArray("units_root")]
+script = ExtResource("12_spawner")
+footman_scene = ExtResource("10_footman")
+archer_scene = ExtResource("11_archer")
+units_root = NodePath("../Units")
+
+[node name="SpellEffects" type="Node3D" parent="World" unique_id=391730597]
+script = ExtResource("5_fx")
+
+[node name="UI" type="CanvasLayer" parent="." unique_id=1264063133]
+
+[node name="HUD" type="Control" parent="UI" unique_id=1838017882]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Reticle" type="Control" parent="UI/HUD" unique_id=268786238]
+visible = false
+anchors_preset = 0
+offset_right = 26.0
+offset_bottom = 26.0
+mouse_filter = 2
+
+[node name="Horizontal" type="ColorRect" parent="UI/HUD/Reticle" unique_id=303317743]
+layout_mode = 0
+offset_top = 12.0
+offset_right = 26.0
+offset_bottom = 14.0
+mouse_filter = 2
+color = Color(1, 1, 1, 0.85)
+
+[node name="Vertical" type="ColorRect" parent="UI/HUD/Reticle" unique_id=1117114427]
+layout_mode = 0
+offset_left = 12.0
+offset_right = 14.0
+offset_bottom = 26.0
+mouse_filter = 2
+color = Color(1, 1, 1, 0.85)
+
+[node name="DebugPanel" type="PanelContainer" parent="UI/HUD" unique_id=658907272 node_paths=PackedStringArray("spawner")]
+layout_mode = 0
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 246.0
+offset_bottom = 216.0
+script = ExtResource("13_debug")
+spawner = NodePath("../../../World/UnitSpawner")

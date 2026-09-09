@@ -1,0 +1,512 @@
+# Wizard in Towers — foundation setup
+
+Godot 4.7.2, Forward+, Jolt physics.
+
+`scenes/Main.tscn` is built, wired and set as the project's main scene. Press
+**F5** and it runs.
+
+The spellbook and the tactical map are **not** screen-space UI panels. They are
+objects in the 3D world — a page held in front of you and a map lying on the
+parapet stone — following the concept art. Section 2 explains how that works,
+because it is the one genuinely unusual thing in this codebase.
+
+---
+
+## 1. What each script does
+
+| File | Node type it goes on | Responsibility |
+|---|---|---|
+| `scripts/core/GameEvents.gd` | *autoload* | Global signal bus. The only thing the subsystems share. |
+| `scripts/core/SpellData.gd` | Resource | One spell: id, cost, cooldown, targeting mode, gesture template. |
+| `scripts/core/SpellLibrary.gd` | static class | The list of spells. Add new ones here. |
+| `scripts/core/GestureRecognizer.gd` | static class | Stroke → shape matching. Pure maths, no nodes. |
+| `scripts/player/PlayerController.gd` | `Node3D` | Camera owner, focus, screen→world raycasts, input routing, mana. |
+| `scripts/ui/DiegeticSurface.gd` | `Area3D` | Renders a Control onto a quad in the world and routes mouse input back into it. |
+| `scripts/ui/SpellbookDrawer.gd` | `Control` | The page. Captures and draws the stroke, asks for a match. |
+| `scripts/ui/TacticalMap.gd` | `Control` | The map. 2D paper ↔ 3D world coordinates, RTS selection. |
+| `scripts/ui/DebugSpawnPanel.gd` | `PanelContainer` | Screen-corner test panel. Not diegetic, meant to be deleted. |
+| `scripts/world/TowerParapet.gd` | `Node3D` | Procedural crenellated tower top. Placeholder for the Blender model. |
+| `scripts/world/Unit.gd` | `CharacterBody3D` | A soldier: orders, target selection, attacking, dying. |
+| `scripts/world/SoldierVisual.gd` | `Node3D` | Procedural box soldier with a swinging weapon arm. Placeholder. |
+| `scripts/world/HealthBar3D.gd` | `Node3D` | Camera-facing bar above a unit. Hidden while unhurt. |
+| `scripts/world/Arrow.gd` | `Node3D` | An arrow in flight. Parametric, not a physics body. |
+| `scripts/world/UnitSpawner.gd` | `Node3D` | Places units at the correct ground height. |
+| `scripts/world/SpellEffects.gd` | `Node3D` | Placeholder VFX + damage so the loop is playable today. |
+| `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
+
+Nothing calls anything else directly across subsystems. The spellbook announces
+"a circle was drawn"; `PlayerController` decides that means arming Shield; the
+map never hears about it.
+
+> Naming note: Godot's style guide wants `snake_case.gd` file names. These use
+> `PascalCase.gd` because that is how you asked for them. Pick one before the
+> file count grows.
+
+---
+
+## 2. The node tree
+
+```
+Main                                    (Node3D)
+├── World                               (Node3D)
+│   ├── WorldEnvironment                sunset sky + light haze
+│   ├── Sun                             (DirectionalLight3D)  low, warm, backlit
+│   ├── Battlefield                     terrain.glb
+│   │   ├── Terrain                     (MeshInstance3D) 400 × 400 height field
+│   │   │   └── StaticBody3D            trimesh collider, layer 1
+│   │   └── Water                       (MeshInstance3D) river surface, no collider
+│   ├── TowerRig                        (Node3D)  at (0, 0, 80)
+│   │   ├── TowerShaft                  (MeshInstance3D) placeholder cylinder
+│   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 30
+│   │   └── Player                      ← PlayerController.gd, at (0, 32.2, −3.6)
+│   │       └── CameraPivot             (Node3D) pitched −24°
+│   │           └── Camera3D            the fixed first-person camera
+│   │               ├── SpellbookSurface  ← DiegeticSurface.gd   collision_layer 16
+│   │               │   ├── SpellbookViewport   (SubViewport, 512 × 336)
+│   │               │   │   └── SpellbookPage   ← SpellbookDrawer.gd
+│   │               │   └── BookModel           book_left_hand.glb
+│   │               └── MapSurface        ← DiegeticSurface.gd   collision_layer 16
+│   │                   └── MapViewport         (SubViewport, 512 × 512)
+│   │                       └── MapPaper        ← TacticalMap.gd
+│   ├── Units                           (Node3D)  empty; filled at runtime
+│   ├── Projectiles                     (Node3D)  group "projectile_root"
+│   ├── UnitSpawner                     ← UnitSpawner.gd
+│   └── SpellEffects                    ← SpellEffects.gd
+└── UI                                  (CanvasLayer)
+    └── HUD                             (Control) full rect, mouse_filter IGNORE
+        ├── Reticle                     (Control) crosshair, mouse_filter IGNORE
+        └── DebugPanel                  ← DebugSpawnPanel.gd, F1 toggles
+```
+
+**No units are placed by hand.** `UnitSpawner` deploys the opening armies on the
+first physics frame, and the debug panel adds more. It has to wait for that
+frame: the terrain's collider is in the tree during `_ready()` but the physics
+space has not been stepped yet, so a ray cast at it finds nothing and every
+soldier is dropped at height zero.
+
+Arrows live under `Projectiles`, not under the archer who fired them, because a
+shot has to outlive the man who loosed it. `Unit` finds that container through
+the group name and falls back to the scene root.
+
+The two surfaces are children of the **camera**, so they stay locked to the view
+the way held objects would, and the optional head-look moves them with your gaze.
+
+### How a 2D interface ends up on a book page
+
+`DiegeticSurface` is the whole trick, and it runs in two directions.
+
+**Outward — pixels onto geometry.** A `SubViewport` renders an ordinary
+`Control` off-screen, exactly as if it were a normal 2D UI. That viewport's
+texture is painted onto a quad mesh in the world. The quad and its collision box
+are generated at runtime from `size`, so the visible surface, the thing rays hit,
+and the coordinate maths can never drift apart.
+
+**Inward — mouse back into pixels.** `PlayerController` casts a ray from the
+cursor, hits the surface's collider, and converts the hit point to viewport
+pixels. It then rewrites the event's position and pushes it into the SubViewport,
+where the Control receives it as a perfectly normal click.
+
+```
+mouse position ──ray──▶ surface collider ──local XY──▶ uv ──▶ viewport pixels
+                                                                    │
+                                                            push_input()
+                                                                    ▼
+                                                     SpellbookDrawer._gui_input
+```
+
+**`SpellbookDrawer` and `TacticalMap` needed no changes for any of this.** They
+still work in their own local pixel space and have no idea they are being
+displayed on a book page. That is the payoff for keeping them as plain Controls.
+
+Two details worth knowing:
+
+- **Input routing is explicit.** With a screen-space HUD, a `Control` with
+  `mouse_filter = STOP` swallows clicks for you. Here there is no Control under
+  the cursor, so `PlayerController._route_surface_input()` offers every mouse
+  event to the surfaces first and only aims at the battlefield with what they
+  decline. The surface that took the last press keeps receiving events until the
+  button comes up, so a stroke running off the edge of the page still finishes on
+  the page instead of casting a spell.
+- **The surfaces live on their own physics layer** (layer 5, mask `16`), kept out
+  of `PlayerController.target_mask`. The book is physically between your eye and
+  the battlefield, so without that separation every spell would land on the book.
+
+---
+
+## 3. Building it by hand
+
+If you would rather construct the tree yourself than inherit `Main.tscn`:
+
+1. **Autoload.** *Project Settings → Globals → Autoload*, add
+   `res://scripts/core/GameEvents.gd` as `GameEvents`. Do this first — every
+   other script refers to it and will not compile without it. (Already set.)
+2. **Physics layers.** *Project Settings → Layer Names → 3D Physics*: 1 `Terrain`,
+   2 `Friendly Units`, 3 `Enemy Units`, 4 `Spell Volumes`, 5 `Interface Surfaces`.
+   (Already set.) Labels only, but the default masks assume this order.
+3. **Scene root.** `Node3D` named `Main`, with a `World` child.
+4. **World.** `WorldEnvironment` with a sky, a `DirectionalLight3D` with
+   shadows, and `assets/models/terrain.glb` instanced as `Battlefield`. Give its
+   `Terrain` child a `surface_material_override/0` with
+   **Vertex Color Use As Albedo** ticked — see §8 for why that is not automatic.
+5. **Tower.** `TowerRig` (`Node3D`) at `(0, 0, 80)`, a placeholder cylinder, and
+   a `Node3D` named `Parapet` at `(0, 30, 0)` running `TowerParapet.gd`.
+6. **Player.** Under `TowerRig`, a `Node3D` at `(0, 32.2, -3.6)` running
+   `PlayerController.gd` — leaning on the parapet, not standing back from it, or
+   the wall hides the near ranks. Under it `CameraPivot` rotated `−24°` on X, and
+   under that a `Camera3D` with *Current* on, *Near* 0.02, *Far* 3000.
+7. **Surfaces.** Under `Camera3D`, add two `Area3D` nodes running
+   `DiegeticSurface.gd`, both `collision_layer = 16`, `collision_mask = 0`:
+
+   | | Position | Rotation° | Size.x | SubViewport |
+   |---|---|---|---|---|
+   | `SpellbookSurface` | (−0.30, −0.02, −0.52) | (−34, 6, −3) | 0.32 | 512 × 336 |
+   | `MapSurface` | (0.26, −0.19, −0.46) | (−58, −16, 0) | 0.30 | 512 × 512 |
+
+   The book's −34° pitch is what makes you look *down* onto the open spread
+   rather than at it face-on, matching the `BK_001_LH` concept sheet. Its page
+   is a 1.52:1 spread (0.32 × 0.21 m), not 4:3.
+
+   Give each a `SubViewport` child with *Update Mode* = **Always**, and inside
+   that a full-rect `Control` running `SpellbookDrawer.gd` / `TacticalMap.gd`.
+   Only `size.x` matters — the height is derived from the viewport's aspect.
+8. **Armies.** Under `World`, three empty nodes: `Units` (where soldiers are
+   parented), `Projectiles` (**add it to the group `projectile_root`** — arrows
+   look for it by that name), and `UnitSpawner` running `UnitSpawner.gd` with
+   `scenes/units/Footman.tscn` and `Archer.tscn` assigned and `units_root`
+   pointing at `Units`. Place no soldiers by hand; the spawner does it.
+9. **Reticle and debug panel.** A `CanvasLayer` `UI` → `Control` `HUD` (full
+   rect, `mouse_filter = Ignore`) → a 26 × 26 `Control` `Reticle` holding two
+   thin `ColorRect`s, and a `PanelContainer` `DebugPanel` running
+   `DebugSpawnPanel.gd` at the top left. `Reticle` starts hidden and is
+   `Ignore`; `DebugPanel` must be `Stop`, or clicks meant for its buttons fall
+   through and cast a spell at the battlefield behind it.
+10. **Wire the exports.** On `Player`: Camera, Camera Pivot, Spellbook Surface,
+    Map Surface, Reticle. On `MapPaper`: Camera → the same `Camera3D`
+    (`../../..`), which draws the view cone on the map. On `DebugPanel`:
+    Spawner → `World/UnitSpawner`.
+
+> Hand-editing `Main.tscn` in a text editor rather than the Godot editor: an
+> exported node reference needs `node_paths=PackedStringArray(...)` naming those
+> properties on the `[node ...]` header, as well as the
+> `property = NodePath("...")` line. Without it Godot resolves the path the
+> moment the node is created, before its siblings exist, and any path leaving the
+> node's own subtree silently comes back `null`. The editor writes this for you.
+
+---
+
+## 4. Controls
+
+| Input | Where | Effect |
+|---|---|---|
+| Drag left mouse | On the page | Draw a rune. Release to identify it. |
+| Right click | On the page | Wipe the current stroke. |
+| Left click | Battlefield | Cast the armed spell at that point. |
+| Right click | Battlefield | Cancel the armed spell. |
+| Click | On the map | Select the nearest friendly unit. |
+| Drag | On the map | Box-select friendly units. |
+| Shift + click/drag | On the map | Add to the selection. |
+| Right click | On the map | Order the selection to move there. |
+| F | Anywhere | Raise or lower the spellbook. It starts lowered. |
+| Escape | Anywhere | Cancel the armed spell; press again to free the cursor. |
+| Middle mouse (hold) | — | Head-look, if enabled on `Player`. |
+| F1 | Anywhere | Show or hide the debug spawn panel. |
+| Shift + a spawn button | Debug panel | Spawn five instead of one. |
+
+### Raising and lowering the book
+
+The book starts lowered: dropped to the bottom-left with only its top edge and
+spine in frame, so you can see the wizard is holding something but the
+battlefield is unobstructed. **F** raises it to reading height, **F** again puts
+it away.
+
+Lowered, it is completely inert. Its collider leaves the physics query, so the
+patch of screen it occupies is ordinary battlefield you can aim and cast
+through — an invisible collider quietly eating clicks along the bottom edge
+would be far worse than no book at all. Lowering also cancels a half-drawn
+stroke, since a gesture the player can no longer see is not one they can finish.
+
+The two poses live on `SpellbookSurface` as `stowed_offset` and
+`stowed_rotation`, both measured **from** the authored pose rather than being
+absolute, so the raised position can be re-tuned without re-deriving the lowered
+one. Lowering never writes to the authored transform, so toggling cannot drift
+it. The mechanism is on `DiegeticSurface` rather than the spellbook, so the map
+can be given the same treatment by filling in the same two properties.
+
+The runes, drawn along the top of the page (the bottom-left corner is under
+the hand):
+
+| Shape | Spell | Targeting |
+|---|---|---|
+| Straight slash | Fireball | click a point |
+| Circle (either direction) | Shield | click a point |
+| Zigzag / "Z" | Lightning | click a point |
+| Triangle | Rally | click one of **your** units |
+
+---
+
+## 5. How the gesture matching works
+
+`GestureRecognizer` is a "$1 recognizer": it normalises your stroke and every
+spell template into the same canonical form — resample to 64 evenly spaced
+points, rotate to a fixed angle, scale to a fixed box, centre on the origin —
+then scores each template by average point-to-point distance.
+
+One addition beyond the textbook version: a **complexity** term, the ratio of
+ink length to bounding-box diagonal (a line ≈ 1.0, a circle ≈ 2.2, a zigzag
+≈ 2.6). Point distance alone cannot tell a deliberate slash from an idle drag,
+because after centring and scaling a wandering squiggle puts its points in
+roughly the same places as a straight line. Measured over 800 synthetic strokes
+against 800 random scribbles at the 0.80 threshold, adding it cut false matches
+from **33.8% to 1.6%**, with recall unchanged at 100%. Nearly all the remaining
+false matches are the straight-line Fireball rune — the lowest-information shape
+in the set, and the one to watch if you add more.
+
+### Adding a spell
+
+1. Add an id constant and a `SpellData` in `SpellLibrary._build()`.
+2. Give it a gesture: a `GestureRecognizer.make_*()` helper, or tick
+   **Debug → Debug Print Strokes** on `SpellbookPage`, run, draw your shape, and
+   paste the printed `PackedVector2Array` from the Output panel.
+3. Set `rotation_invariant` (off if the angle is part of the shape) and
+   `direction_invariant` (on for symmetric shapes like circles).
+4. Re-run the benchmark — a new template can eat a neighbour's margin:
+
+```bash
+"C:\Godot\Godot_v4.7.2-stable_win64.exe" --headless --path . --script res://tests/gesture_bench.gd
+```
+
+It prints per-spell accuracy and a threshold sweep. Set
+`SpellbookPage → Capture → Min Match Score` from that table.
+
+---
+
+## 6. Resizing the battlefield
+
+`TacticalMap.world_bounds` is a `Rect2` describing the field's footprint on the
+world **XZ** plane: `position` is the `(x, z)` corner drawn at the map's
+top-left, `size` is `(width, depth)` in metres. It defaults to
+`(-100, -100, 200, 200)` — the tactical area, deliberately smaller than the
+400 × 400 ground so terrain runs past the horizon.
+
+Change this if you move the fighting, or orders will land in the wrong place.
+`flip_north` inverts the vertical axis. Height is filled in by a downward raycast
+against layer 1, so orders follow the sculpted terrain — verified reading −7.3 m
+in the river valley and 0.0 m on the tower pad.
+
+The terrain is generated by a height function, not sculpted by hand, so the two
+constraints it has to respect are worth knowing:
+
+- **A flat pad under the tower.** The height is multiplied by a smoothstep that
+  reaches zero within 26 m of (0, 80), so `TowerRig` at y = 0 neither floats nor
+  buries itself.
+- **A walkable battle floor.** `Unit` moves with plain gravity and
+  `move_and_slide`, no pathfinding, so the rolling noise is damped to 12% of its
+  amplitude inside a 50 m radius and eased back in by 130 m. Max slope inside the
+  play area is 0.41. The river channel is deliberately shallow and wide (5 m deep,
+  22 m sigma) for the same reason — units wade across rather than being blocked.
+
+---
+
+## 7. How a battle runs
+
+Everything lives in `Unit.gd`. There is no commander, no squad object and no
+behaviour tree: each soldier decides for itself every physics frame.
+
+**Orders outrank instinct.** A unit with a destination from the map walks to it
+and only strikes what comes within reach on the way. A unit with no destination
+looks for the nearest living enemy inside `aggro_range`, closes to just inside
+`attack_range`, and attacks. Arriving at a destination clears it, so an ordered
+squad fights again once it gets where it was sent.
+
+**Attacks are resolved by distance, in code** — never by collision. A blow
+therefore cannot be lost to a physics tick landing at an awkward moment.
+`attack_windup` is the seconds between the swing starting and the damage
+landing, and the same number is handed to the animation, so the blade arrives
+on the frame it connects. `Unit` owns that number precisely so the two cannot
+drift apart.
+
+**The dead leave their groups before they fall over.** `_die()` removes the unit
+from `units` and its team group, clears its collision layer, then topples and
+sinks it over about two and a half seconds. Everything else in the game finds
+units through those groups, so from the moment it dies nothing targets it,
+nothing shoots it and the map stops drawing it — while the body is still
+visibly going down.
+
+| Knob | Footman | Archer | What it does |
+|---|---|---|---|
+| `max_health` | 100 | 65 | |
+| `attack_damage` | 14 | 11 | |
+| `attack_range` | 2.4 m | 30 m | Where it stops and starts swinging. |
+| `attack_cooldown` | 1.1 s | 2.1 s | Start of one attack to the start of the next. |
+| `attack_windup` | 0.38 s | 0.55 s | Swing start to damage landing. |
+| `aggro_range` | 60 m | 40 m | How far it looks for a fight of its own. |
+| `move_speed` | 6 m/s | 5 m/s | |
+
+Two costs are throttled because they scan every other unit: target search runs
+every `retarget_interval` (0.35 s) and separation every `separation_interval`
+(0.1 s). Separation needs the faster clock — a man at 6 m/s crosses the whole
+separation radius in a quarter of a second and would otherwise walk through a
+comrade before noticing him.
+
+Units do **not** collide with one another; their masks see only the terrain.
+Separation is what keeps a company from converging into a single man, and its
+falloff is `1/distance` rather than linear, because a linear push is far too
+weak at the range that actually matters: two men already overlapping.
+
+### Spawning units while testing
+
+`UnitSpawner` is the only thing that places units, and `DebugSpawnPanel` is a
+screen-space panel that calls it. Pick a class, press **+ Friendly** or
+**+ Enemy**, hold shift for five at a time, **Clear field** to empty it, **F1**
+to hide the whole thing for a clean screenshot.
+
+The panel deliberately is not diegetic. The book and the map are part of the
+fiction and have to be earned; this is scaffolding, and it should be deleted
+when reinforcements have a real source. That source calls `UnitSpawner.spawn()`,
+the same function the buttons call.
+
+To change where the armies muster, edit `friendly_muster` / `enemy_muster` on
+`World/UnitSpawner`. They sit at z = ±22 so that the gap is inside a footman's
+`aggro_range` and the two lines charge on sight; widen it past 60 m and nothing
+happens until you order them forward.
+
+---
+
+## 8. Assets to generate in Blender
+
+Blender 5.2 LTS is connected over MCP, metric at 1.0 scale — a 1:1 match with
+Godot units, so nothing needs rescaling. Export glTF 2.0 into
+`assets/models/`, Y-up, −Z forward. `Unit.gd` faces its movement direction with
+`look_at()`, which assumes Godot's −Z-forward convention, not Blender's.
+
+In priority order:
+
+### The axis convention, which everything else depends on
+
+glTF export with **+Y up** maps Blender `(x, y, z)` → Godot `(x, z, -y)`. A
+`DiegeticSurface` page quad lies in its local XY plane facing +Z, so **in Blender
+the page lies in the XZ plane facing −Y**:
+
+| Blender | Godot | Meaning |
+|---|---|---|
+| +X | +X | page width |
+| +Z | +Y | page height |
+| −Y | +Z | toward the eye |
+
+So model with Blender's *Front* view looking at the page, and put the body of
+the object at **Blender Y > 0** (behind the page). Never model the page face
+itself — Godot draws it live, and geometry there would z-fight the parchment.
+
+`book_left_hand.glb` follows this exactly: nothing sits closer than Blender
+Y = 0.001, and the paper block is flush with the page footprint (±0.160 ×
+±0.120 m) so the live quad caps it precisely.
+
+### Still to build
+
+| Asset | Replaces | Notes |
+|---|---|---|
+| **Map sheet and right hand** | nothing | Same recipe as the book: paper edges, curl and a hand resting on it, around a 0.30 m square at (0.26, −0.19, −0.46) rotated (−58, −16, 0). Model it in Blender's XZ plane facing −Y, body at Y > 0.001. |
+| **Parapet** | `TowerParapet.gd` | Procedural crenellations stand in now. A real model brings stone courses, wear and a wider ledge for the map to sit on. Floor surface must stay at y = 30 relative to `TowerRig`. |
+| **Two castles** | — | The silhouettes anchoring the concept art's horizon. |
+| **Soldier** | `SoldierVisual.gd` | ~300 tris, one silhouette per team, colour-swapped by material. **Origin at the feet**, about 1.8 m tall, to match the capsule and the health bar height already in the unit scenes. Needs a weapon bone to swing and a nock point for arrows; see `SoldierVisual`'s header for the three functions the replacement must provide. |
+
+PolyHaven is enabled and reachable — 994 HDRIs including 222 tagged
+sunrise-sunset, plus stone and fabric textures.
+
+### Texturing from PolyHaven, and the one trap in it
+
+The book uses `brown_leather` (binding, spine, strap) and `rough_linen` (robe
+sleeve, and re-tinted again for the page block), both at 1k, downscaled to 512
+and recoloured. Recipe:
+
+1. `download_polyhaven_asset` at `1k`, `jpg`.
+2. **Recolour by luminance, not by multiplying.** `rough_linen`'s diffuse is
+   strongly blue; multiplying it by an olive tint gives mud. Convert to
+   luminance, normalise so the mean is 1.0, then multiply by the colour you
+   want — that value then *is* the resulting average albedo, and the weave
+   detail survives.
+3. **Write the result to a real `.png` file** and point the material at that.
+   This is the trap: scaling and tinting a `copy()` of a downloaded image leaves
+   the datablock still pointing at its source file, and the glTF exporter
+   re-reads the original off disk — silently discarding both the downscale and
+   the tint. The first export came out 3.1 MB with raw blue linen; writing real
+   files brought it to 0.25 MB with the intended palette.
+4. **UV unwrap before texturing.** Meshes built with `bmesh.ops.create_cube`
+   have no UV layer at all. `bpy.ops.uv.cube_project(cube_size=N)` suits every
+   part here, where `N` is how many metres map to one texture tile — 0.30 for
+   the covers, 0.09 for the page block, 0.22 for the sleeve.
+5. Export with `export_image_format='JPEG'`.
+
+Tints are set for a **backlit** scene. Values picked as if lit head-on came out
+nearly black, because the near face of the book is always in shadow.
+
+**Done:** `assets/models/terrain.glb` — a 400 × 400 m height field on a
+128 × 128 grid (32k triangles, 0.77 MB), with a ring of hills closing the
+horizon, a meandering river channel, and a separate water ribbon. Coloured
+entirely with **vertex colours**, no texture: the concept art is painterly and
+flat, and a photographic ground texture tiled across 400 m would either vanish
+or visibly repeat.
+
+Two things that are easy to get wrong:
+
+- **The `-col` suffix does the collision.** Naming the Blender object
+  `Terrain-col` makes Godot's glTF importer build a trimesh `StaticBody3D` child
+  on layer 1, which is exactly what the unit controllers and the map's height
+  probe need. The water is named plain `Water` so nothing collides with it.
+- **Godot will not use vertex colours on its own.** `COLOR_0` exports correctly
+  and is present in the `.glb`, but the imported material comes back with
+  `vertex_color_use_as_albedo = false`, so the terrain renders white. The scene
+  fixes it with a `surface_material_override/0` on the `Terrain` node. If the
+  ground ever goes white again, that override is the first thing to check.
+
+**Done:** `assets/models/book_left_hand.glb` — open book with leather binding,
+spine, strap, and a left hand supporting it from below. 17 primitives, ~98 KB,
+no textures yet. Source is the `BookLeftHand` collection of
+`Pictures\Wizard in Towers\Blender\Wizard in Towers.blend`. Re-export with
+selection-only, **modifiers applied** (the bevels are modifiers) and **+Y up**.
+
+The grip follows the concept sheet: the wrist comes up from below the book's
+bottom-centre, the four fingers curl toward +Y so they end up *behind* the page
+and are hidden by the book, and the thumb curls the other way so it comes over
+the bottom edge and rests *in front* of the parchment, around
+(−0.07, −0.08, +0.03) in page-local metres. That thumb is the reason the rune
+row and status line live at the top of the page — anything in the lower-left
+would sit under it.
+
+---
+
+## 9. Known gaps
+
+Deliberate stubs, not oversights:
+
+- **The map has no model yet** — its page floats. The book is modelled.
+- **The battlefield is empty landscape** — no castles, roads, trees or buildings.
+- **The hand is untextured and blocky** — flat skin colour on box fingers.
+  PolyHaven has no skin textures, and a fabric map there would read as a glove.
+- **The book's texturing pays off less than it should.** At the game's viewing
+  angle the covers are seen almost edge-on as thin strips, and the largest
+  surface — the page — is the live SubViewport, not a texture. The grain shows
+  on the bottom edge and the sleeve, and little else.
+- **The soldiers are boxes.** `SoldierVisual` builds them at runtime, the way
+  `TowerParapet` builds the tower top. Good enough to read a formation and a
+  swing at 80 metres, and the seam for a real model is three functions wide:
+  `play_attack()`, `flash_hit()` and `launch_point()`.
+- **Arrows never miss.** They interpolate to a live target rather than being
+  simulated, which is deliberate — see the header of `Arrow.gd`. Roll for a miss
+  at the moment of firing when you want one.
+- **There is no formation or facing discipline.** Two lines that charge each
+  other pass straight through and keep chasing. Units also do not collide with
+  each other at all; a separation force is what keeps them apart.
+- **Movement is a straight line.** No pathfinding, so a hill or a river bend is
+  walked straight through. `Unit.command_move_to()` is the single seam where a
+  `NavigationAgent3D` goes once you bake a navmesh.
+- **Shield does nothing yet.** Recognised, costs mana, draws a dome, absorbs
+  nothing. `SpellEffects._on_spell_cast()` is where that goes.
+- **The surfaces are unshaded**, so the page stays readable at any time of day
+  but does not catch the sunset. Turn off `unshaded` on `DiegeticSurface` once
+  the art is in and you want it lit properly.
+- **Input is read from raw events**, not the InputMap, so nothing needs
+  configuring before the project runs. Move the keys into *Project Settings →
+  Input Map* when you want rebindable controls.
+- **The map's view cone uses vertical FOV**, so on a wide window the real view is
+  a little wider than the wedge drawn.

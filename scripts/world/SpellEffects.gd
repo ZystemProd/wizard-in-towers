@@ -1,0 +1,82 @@
+class_name SpellEffects
+extends Node3D
+## Turns a "spell was cast" event into something visible and something harmful.
+##
+## This is placeholder plumbing, not final VFX. It exists so the whole loop
+## (draw a rune -> arm a spell -> click the field -> something happens) can be
+## played and felt on day one. Replace the generated sphere with a real
+## GPUParticles3D scene per spell when you have art.
+
+## Damage a POINT spell deals at the centre of its blast, falling off to zero
+## at the edge of its effect_radius.
+@export var point_damage: float = 60.0
+## How much a UNIT-targeted support spell restores.
+@export var support_heal: float = 40.0
+@export var flash_duration: float = 0.45
+
+
+func _ready() -> void:
+	GameEvents.spell_cast.connect(_on_spell_cast)
+
+
+func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) -> void:
+	_spawn_flash(target_position, spell.color, spell.effect_radius)
+
+	match spell.targeting:
+		SpellData.Targeting.UNIT:
+			if collider is Unit:
+				(collider as Unit).heal(support_heal)
+		SpellData.Targeting.POINT:
+			# The shield is protective, so it does no damage. Give it real
+			# behaviour (an Area3D that absorbs incoming hits) when you get there.
+			if spell.id != SpellLibrary.SHIELD:
+				_damage_area(target_position, spell.effect_radius)
+		SpellData.Targeting.SELF:
+			pass
+
+
+## Damages every enemy within radius, scaled by how close to the centre it was.
+func _damage_area(centre: Vector3, radius: float) -> void:
+	if radius <= 0.0:
+		return
+	for node in get_tree().get_nodes_in_group(Unit.GROUP_ENEMY):
+		var unit := node as Unit
+		if unit == null:
+			continue
+		var distance := unit.global_position.distance_to(centre)
+		if distance > radius:
+			continue
+		var falloff := 1.0 - distance / radius
+		unit.take_damage(point_damage * falloff)
+
+
+## A quick expanding sphere. Built in code so the project runs before any
+## Blender assets exist.
+func _spawn_flash(at: Vector3, colour: Color, radius: float) -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = maxf(radius, 0.5)
+	mesh.height = mesh.radius * 2.0
+
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(colour, 0.45)
+	material.emission_enabled = true
+	material.emission = colour
+	material.emission_energy_multiplier = 2.0
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.material = material
+
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	add_child(instance)
+	instance.global_position = at
+	instance.scale = Vector3.ONE * 0.2
+
+	# Tweens clean themselves up with the node they animate, so no bookkeeping.
+	var tween := instance.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(instance, "scale", Vector3.ONE, flash_duration) \
+			.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tween.tween_property(material, "albedo_color:a", 0.0, flash_duration)
+	tween.chain().tween_callback(instance.queue_free)

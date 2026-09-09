@@ -1,0 +1,486 @@
+class_name Unit
+extends CharacterBody3D
+## A soldier on the battlefield: takes orders from the tactical map, picks its
+## own fights when it has none, and can be killed by either.
+##
+## It is a CharacterBody3D so it carries a collider, which serves double duty:
+## targeting rays from the tower can hit it, and it will not sink through the
+## ground. Replace the movement below with a NavigationAgent3D once you have a
+## baked navigation mesh; command_move_to() is the seam where that swap happens.
+##
+## THE ORIGIN IS AT THE FEET, not the centre of the body. Spawning is then just
+## "sample the ground height and put it there", and the same is true of every
+## height the map reads back.
+##
+## HOW A FIGHT RUNS
+##   A player order always wins: an ordered unit walks to its destination and
+##   only strikes what comes within reach along the way. An unordered unit
+##   looks for the nearest enemy inside aggro_range, closes, and attacks.
+##   Attacks are resolved by distance in code, not by collision, so a blow can
+##   never be lost to a physics tick landing at the wrong moment.
+
+## Groups are how the map and the AI find units without holding references.
+## Every living unit is in GROUP_ALL plus exactly one team group; the dead are
+## in neither, which is what keeps corpses from being chased or shot.
+const GROUP_ALL: StringName = &"units"
+const GROUP_FRIENDLY: StringName = &"friendly_units"
+const GROUP_ENEMY: StringName = &"enemy_units"
+
+## Physics layers 2 and 3, named "Friendly Units" and "Enemy Units" in the
+## project settings. Set from `team` at startup, so one scene can serve both
+## armies without the layers becoming a lie.
+const LAYER_FRIENDLY: int = 0b10
+const LAYER_ENEMY: int = 0b100
+
+signal died(unit: Unit)
+signal health_changed(current: float, maximum: float)
+## Fired the instant a swing begins, not when it lands. Hook audio here.
+signal attack_started(target: Unit)
+
+enum Team { FRIENDLY, ENEMY }
+## MELEE closes to sword reach; RANGED stops at bow range and looses an arrow.
+enum Role { MELEE, RANGED }
+
+@export var team: Team = Team.FRIENDLY
+@export var role: Role = Role.MELEE
+
+@export_group("Movement")
+@export var move_speed: float = 6.0
+## Stop this close to an ordered destination, so units do not jitter on arrival.
+@export var arrive_radius: float = 1.2
+## How hard neighbours push each other apart, in metres per second. Units do
+## not collide with one another (their masks only see terrain), so without this
+## an entire company converges into one man.
+@export var separation_strength: float = 3.4
+## Neighbours closer than this push back.
+@export var separation_radius: float = 1.5
+## Degrees per second the body turns. Snapping instantly to face a new target
+## reads as a glitch at this distance.
+@export var turn_speed: float = 540.0
+
+@export_group("Combat")
+@export var max_health: float = 100.0
+@export var attack_damage: float = 14.0
+## Reach in metres. Sword is about two paces; a bow covers a third of the field.
+@export var attack_range: float = 2.4
+## Seconds between the start of one attack and the start of the next.
+@export var attack_cooldown: float = 1.1
+## Seconds from the swing beginning to the damage landing. The animation is
+## given the same number, so the blow lands on the frame the blade arrives.
+@export var attack_windup: float = 0.38
+## How far a unit will look for a fight of its own. Ignored while it has orders.
+@export var aggro_range: float = 45.0
+## Turn off for a unit that should only ever do what it is told.
+@export var auto_engage: bool = true
+## Seconds between target searches. Every unit scanning every other unit every
+## frame is the one thing here that would not scale, so it is throttled.
+@export var retarget_interval: float = 0.35
+## Seconds between separation refreshes. Much shorter than retarget_interval,
+## because a man running at six metres a second crosses the whole separation
+## radius in a quarter of a second and would otherwise walk through a comrade
+## before noticing him.
+@export var separation_interval: float = 0.1
+
+@export_group("Archery")
+@export var arrow_speed: float = 42.0
+@export var arrow_arc: float = 1.4
+
+@export_group("Scene wiring")
+## Shown while this unit is selected on the map.
+@export var highlight: Node3D
+## The body that swings the weapon. Found by type if left empty.
+@export var visual: SoldierVisual
+## Found by type if left empty.
+@export var health_bar: HealthBar3D
+
+var health: float = 0.0
+## Set by TacticalMap. A plain property so the map can toggle it without this
+## class needing to know the map exists.
+var selected: bool = false:
+	set(value):
+		selected = value
+		if highlight != null:
+			highlight.visible = value and not is_dead()
+
+var _destination: Vector3 = Vector3.ZERO
+var _has_destination: bool = false
+var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+
+var _target: Unit = null
+var _retarget_left: float = 0.0
+var _separation_left: float = 0.0
+var _cooldown_left: float = 0.0
+## Seconds until the blow in flight lands. Zero means no swing is in progress.
+var _windup_left: float = 0.0
+## Who the swing already under way is aimed at. Held separately from _target so
+## a blow cannot be redirected to a different man halfway through.
+var _swing_target: Unit = null
+var _separation: Vector3 = Vector3.ZERO
+var _dead: bool = false
+
+
+func _ready() -> void:
+	health = max_health
+	add_to_group(GROUP_ALL)
+	add_to_group(own_group())
+	collision_layer = LAYER_FRIENDLY if team == Team.FRIENDLY else LAYER_ENEMY
+
+	# Found by type when not wired up, so a unit scene can be reorganised
+	# without breaking, and a hand-built one works with no wiring at all.
+	if visual == null:
+		visual = _first_child_of_type(SoldierVisual) as SoldierVisual
+	if health_bar == null:
+		health_bar = _first_child_of_type(HealthBar3D) as HealthBar3D
+
+	if visual != null:
+		var wanted := SoldierVisual.Weapon.BOW if role == Role.RANGED \
+				else SoldierVisual.Weapon.SWORD
+		# Assigning rebuilds the soldier, so only do it when it actually differs.
+		if visual.weapon != wanted:
+			visual.weapon = wanted
+		visual.team_color = team_color()
+	if health_bar != null:
+		health_bar.set_ratio(1.0)
+	if highlight != null:
+		highlight.visible = false
+
+	# Stagger the first search so a whole squad spawned on one frame does not
+	# scan on the same frame forever after.
+	_retarget_left = randf() * retarget_interval
+	_separation_left = randf() * separation_interval
+
+
+func _physics_process(delta: float) -> void:
+	if _dead:
+		return
+
+	_cooldown_left = maxf(0.0, _cooldown_left - delta)
+	_advance_swing(delta)
+
+	_retarget_left -= delta
+	if _retarget_left <= 0.0:
+		_retarget_left = retarget_interval
+		_acquire_target()
+
+	_separation_left -= delta
+	if _separation_left <= 0.0:
+		_separation_left = separation_interval
+		_recompute_separation()
+
+	var desired := Vector3.ZERO
+
+	if _has_destination:
+		# Orders outrank instinct: walk there, but cut down anything that comes
+		# into reach on the way rather than marching past it.
+		var to_destination := _flat(_destination - global_position)
+		if to_destination.length() <= arrive_radius:
+			_has_destination = false
+		else:
+			desired = to_destination.normalized() * move_speed
+			_face(global_position + to_destination, delta)
+		_strike_anything_in_reach()
+	elif _has_live_target():
+		var to_target := _flat(_target.global_position - global_position)
+		# Stop a little inside reach, so a step backwards by the target does not
+		# immediately break contact.
+		var close_enough := attack_range * 0.85
+		if to_target.length() > close_enough:
+			desired = to_target.normalized() * move_speed
+			_face(global_position + to_target, delta)
+		else:
+			_face(_target.global_position, delta)
+			_begin_attack(_target)
+
+	desired += _separation
+	var speed_cap := move_speed * 1.25
+	if desired.length() > speed_cap:
+		desired = desired.normalized() * speed_cap
+
+	if not is_on_floor():
+		velocity.y -= _gravity * delta
+	else:
+		velocity.y = 0.0
+	velocity.x = desired.x
+	velocity.z = desired.z
+	move_and_slide()
+
+
+# -----------------------------------------------------------------------------
+# Identity
+# -----------------------------------------------------------------------------
+
+func is_dead() -> bool:
+	return _dead
+
+
+func own_group() -> StringName:
+	return GROUP_FRIENDLY if team == Team.FRIENDLY else GROUP_ENEMY
+
+
+func enemy_group() -> StringName:
+	return GROUP_ENEMY if team == Team.FRIENDLY else GROUP_FRIENDLY
+
+
+func team_color() -> Color:
+	# The same two colours the map draws its counters in, so a unit on the field
+	# and its marker on the paper are recognisably the same man.
+	return Color(0.24, 0.36, 0.62) if team == Team.FRIENDLY else Color(0.64, 0.24, 0.20)
+
+
+## Chest height in world space: what arrows fly at and what a blow lands on.
+func aim_point() -> Vector3:
+	return global_position + Vector3.UP * 1.15
+
+
+# -----------------------------------------------------------------------------
+# Orders
+# -----------------------------------------------------------------------------
+
+## Called by TacticalMap. The one entry point for movement, so swapping in
+## pathfinding later means changing only this class.
+func command_move_to(target_position: Vector3) -> void:
+	if _dead:
+		return
+	_destination = target_position
+	_has_destination = true
+
+
+func stop() -> void:
+	_has_destination = false
+
+
+func has_destination() -> bool:
+	return _has_destination
+
+
+func get_destination() -> Vector3:
+	return _destination
+
+
+# -----------------------------------------------------------------------------
+# Target selection
+# -----------------------------------------------------------------------------
+
+## Nearest living enemy inside aggro_range, or null.
+##
+## A held target is kept while it stays inside aggro_range even if something
+## closer appears, because units that re-pick every scan spin on the spot in a
+## crowded melee instead of finishing anyone off.
+func _acquire_target() -> void:
+	if not auto_engage:
+		_target = null
+		return
+	if _has_live_target() and _ground_distance_to(_target) <= aggro_range:
+		return
+
+	var best: Unit = null
+	var best_distance := aggro_range
+	for node in get_tree().get_nodes_in_group(enemy_group()):
+		var other := node as Unit
+		if other == null or other.is_dead():
+			continue
+		var distance := _ground_distance_to(other)
+		if distance < best_distance:
+			best_distance = distance
+			best = other
+	_target = best
+
+
+func _has_live_target() -> bool:
+	if _target == null or not is_instance_valid(_target) or _target.is_dead():
+		_target = null
+		return false
+	return true
+
+
+## Sum of the pushes from every neighbour standing too close.
+##
+## The falloff is 1/distance rather than linear: a linear push is far too weak
+## at the range that actually matters, which is two men already overlapping.
+## This way it is negligible at the edge of separation_radius and overwhelming
+## when they are inside each other.
+func _recompute_separation() -> void:
+	_separation = Vector3.ZERO
+	for node in get_tree().get_nodes_in_group(GROUP_ALL):
+		var other := node as Node3D
+		if other == null or other == self:
+			continue
+		var away := _flat(global_position - other.global_position)
+		var distance := away.length()
+		if distance >= separation_radius:
+			continue
+		if distance < 0.01:
+			# Exactly co-located: shove in an arbitrary but stable direction
+			# rather than dividing by zero.
+			var angle := float(get_instance_id() % 628) * 0.01
+			away = Vector3(cos(angle), 0.0, sin(angle))
+			distance = 0.01
+		# Capped, or a near-zero distance would fling a soldier off the map.
+		_separation += away.normalized() * minf(separation_radius / distance - 1.0, 3.0)
+	_separation *= separation_strength
+
+
+# -----------------------------------------------------------------------------
+# Attacking
+# -----------------------------------------------------------------------------
+
+## Used by an ordered unit: hit what is already in reach without chasing it.
+## _acquire_target has already found the nearest enemy whether the unit is under
+## orders or not, so this only has to ask whether that one is close enough.
+func _strike_anything_in_reach() -> void:
+	if not _has_live_target():
+		return
+	if _ground_distance_to(_target) <= attack_range:
+		_begin_attack(_target)
+
+
+## Starts a swing. The damage is applied later, by _advance_swing, so the blade
+## is where the animation says it is when the blow lands.
+func _begin_attack(at: Unit) -> void:
+	if at == null or at.is_dead():
+		return
+	if _cooldown_left > 0.0 or _windup_left > 0.0:
+		return
+
+	_swing_target = at
+	_windup_left = attack_windup
+	_cooldown_left = attack_cooldown
+	if visual != null:
+		visual.play_attack(attack_windup, attack_cooldown - attack_windup)
+	attack_started.emit(at)
+
+
+func _advance_swing(delta: float) -> void:
+	if _windup_left <= 0.0:
+		return
+	_windup_left -= delta
+	if _windup_left > 0.0:
+		return
+
+	_windup_left = 0.0
+	var struck := _swing_target
+	_swing_target = null
+	if struck == null or not is_instance_valid(struck) or struck.is_dead():
+		return
+
+	if role == Role.RANGED:
+		Arrow.fire(_projectile_parent(), _launch_point(), struck, attack_damage,
+				arrow_speed, arrow_arc)
+	# A little slack on the reach check: the target has had a whole windup to
+	# take a step, and a blow that visibly connects should not whiff.
+	elif _ground_distance_to(struck) <= attack_range * 1.4:
+		struck.take_damage(attack_damage)
+
+
+func _launch_point() -> Vector3:
+	if visual != null:
+		return visual.launch_point()
+	return aim_point()
+
+
+## Arrows have to outlive the archer, so they are parented to a container in
+## the world rather than to the unit. Falls back to the scene root.
+func _projectile_parent() -> Node:
+	var container := get_tree().get_first_node_in_group(&"projectile_root")
+	if container != null:
+		return container
+	return get_tree().current_scene
+
+
+# -----------------------------------------------------------------------------
+# Damage
+# -----------------------------------------------------------------------------
+
+func take_damage(amount: float) -> void:
+	if _dead:
+		return
+	health = maxf(0.0, health - amount)
+	health_changed.emit(health, max_health)
+	if health_bar != null:
+		health_bar.set_ratio(health / max_health)
+	if visual != null:
+		visual.flash_hit()
+	if health <= 0.0:
+		_die()
+
+
+func heal(amount: float) -> void:
+	if _dead:
+		return
+	health = minf(max_health, health + amount)
+	health_changed.emit(health, max_health)
+	if health_bar != null:
+		health_bar.set_ratio(health / max_health)
+
+
+## Leaves the groups first, then falls over. Leaving the groups is what makes
+## the unit dead as far as everything else is concerned: the AI stops targeting
+## it, spells stop counting it, and the map stops drawing it, all while the body
+## is still on screen going down.
+func _die() -> void:
+	if _dead:
+		return
+	_dead = true
+	_has_destination = false
+	_target = null
+	_swing_target = null
+	selected = false
+
+	remove_from_group(GROUP_ALL)
+	remove_from_group(own_group())
+	# Stop stopping targeting rays and spells from the tower.
+	collision_layer = 0
+
+	if health_bar != null:
+		health_bar.visible = false
+	if highlight != null:
+		highlight.visible = false
+
+	died.emit(self)
+
+	var fall := create_tween()
+	fall.tween_property(self, "rotation_degrees:x", -82.0, 0.5) \
+			.set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	# Sink out of sight rather than popping: a body that vanishes mid-frame
+	# reads as a bug, and there is no corpse art to leave behind yet.
+	fall.tween_interval(1.4)
+	fall.tween_property(self, "position:y", position.y - 1.6, 0.8) \
+			.set_ease(Tween.EASE_IN)
+	fall.tween_callback(queue_free)
+
+
+# -----------------------------------------------------------------------------
+# Helpers
+# -----------------------------------------------------------------------------
+
+## Distance ignoring height. Two men on a slope are in reach of each other even
+## though their feet are a metre apart vertically.
+func _ground_distance_to(other: Node3D) -> float:
+	return _flat(other.global_position - global_position).length()
+
+
+func _flat(v: Vector3) -> Vector3:
+	v.y = 0.0
+	return v
+
+
+## Turns towards a point at turn_speed. In Godot -Z is a node's forward, which
+## is what look_at points, so this is a rate-limited look_at.
+func _face(at: Vector3, delta: float) -> void:
+	var to_target := _flat(at - global_position)
+	if to_target.length_squared() < 0.0001:
+		return
+	var wanted := atan2(-to_target.x, -to_target.z)
+	rotation.y = _rotate_towards(rotation.y, wanted, deg_to_rad(turn_speed) * delta)
+
+
+func _rotate_towards(from: float, to: float, max_step: float) -> float:
+	var difference := wrapf(to - from, -PI, PI)
+	return from + clampf(difference, -max_step, max_step)
+
+
+func _first_child_of_type(type: Variant) -> Node:
+	for child in get_children():
+		if is_instance_of(child, type):
+			return child
+	return null
