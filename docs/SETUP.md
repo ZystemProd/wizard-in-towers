@@ -57,15 +57,13 @@ Main                                    (Node3D)
 ├── World                               (Node3D)
 │   ├── WorldEnvironment                sunset sky + light haze
 │   ├── Sun                             (DirectionalLight3D)  low, warm, backlit
-│   ├── Battlefield                     terrain.glb
-│   │   ├── Terrain                     (MeshInstance3D) 400 × 400 height field
-│   │   │   └── StaticBody3D            trimesh collider, layer 1
-│   │   └── Water                       (MeshInstance3D) river surface, no collider
-│   ├── TowerRig                        (Node3D)  at (0, 0, 80)
+│   ├── Battlefield                     ← ProceduralTerrain.gd: 1 km square height field,
+│   │                                     trimesh collider on layer 1, water ribbon (no collider)
+│   ├── TowerRig                        (Node3D)  at (0, 0, 200)
 │   │   ├── TowerShaft                  (MeshInstance3D) placeholder cylinder
-│   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 30
-│   │   └── Player                      ← PlayerController.gd, at (0, 32.2, −3.6)
-│   │       └── CameraPivot             (Node3D) pitched −24°
+│   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 60
+│   │   └── Player                      ← PlayerController.gd, at (0, 62.2, −3.6)
+│   │       └── CameraPivot             (Node3D) pitched −20°
 │   │           └── Camera3D            the fixed first-person camera
 │   │               ├── SpellbookSurface  ← DiegeticSurface.gd   collision_layer 16
 │   │               │   ├── SpellbookViewport   (SubViewport, 512 × 336)
@@ -79,7 +77,7 @@ Main                                    (Node3D)
 │   ├── UnitSpawner                     ← UnitSpawner.gd
 │   ├── SpellEffects                    ← SpellEffects.gd
 │   ├── EnemyTowerRig                   (Node3D) at (0, 0, −80): placeholder shaft + parapet
-│   ├── FriendlyWard                    ← TowerWard.gd, team 0, at (0, 0, 80)
+│   ├── FriendlyWard                    ← TowerWard.gd, team 0, at (0, 0, 200)
 │   ├── EnemyWard                       ← TowerWard.gd, team 1, at (0, 0, −80)
 │   └── EnemyWizard                     ← EnemyWizard.gd, at (0, 0, −80)
 └── UI                                  (CanvasLayer)
@@ -156,14 +154,14 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
    (Already set.) Labels only, but the default masks assume this order.
 3. **Scene root.** `Node3D` named `Main`, with a `World` child.
 4. **World.** `WorldEnvironment` with a sky, a `DirectionalLight3D` with
-   shadows, and `assets/models/terrain.glb` instanced as `Battlefield`. Give its
-   `Terrain` child a `surface_material_override/0` with
-   **Vertex Color Use As Albedo** ticked — see §8 for why that is not automatic.
-5. **Tower.** `TowerRig` (`Node3D`) at `(0, 0, 80)`, a placeholder cylinder, and
-   a `Node3D` named `Parapet` at `(0, 30, 0)` running `TowerParapet.gd`.
-6. **Player.** Under `TowerRig`, a `Node3D` at `(0, 32.2, -3.6)` running
+   shadows reaching 700 m (`directional_shadow_max_distance`; the 100 m default
+   leaves the far field unshadowed), and a `Node3D` named `Battlefield` running
+   `ProceduralTerrain.gd`, placed **before** `UnitSpawner` in the tree.
+5. **Tower.** `TowerRig` (`Node3D`) at `(0, 0, 200)`, a placeholder 60 m cylinder,
+   and a `Node3D` named `Parapet` at `(0, 60, 0)` running `TowerParapet.gd`.
+6. **Player.** Under `TowerRig`, a `Node3D` at `(0, 62.2, -3.6)` running
    `PlayerController.gd` — leaning on the parapet, not standing back from it, or
-   the wall hides the near ranks. Under it `CameraPivot` rotated `−24°` on X, and
+   the wall hides the near ranks. Under it `CameraPivot` rotated `−20°` on X, and
    under that a `Camera3D` with *Current* on, *Near* 0.02, *Far* 3000.
 7. **Surfaces.** Under `Camera3D`, add two `Area3D` nodes running
    `DiegeticSurface.gd`, both `collision_layer = 16`, `collision_mask = 0`:
@@ -296,14 +294,20 @@ It prints per-spell accuracy and a threshold sweep. Set
 
 `TacticalMap.world_bounds` is a `Rect2` describing the field's footprint on the
 world **XZ** plane: `position` is the `(x, z)` corner drawn at the map's
-top-left, `size` is `(width, depth)` in metres. It defaults to
-`(-100, -100, 200, 200)` — the tactical area, deliberately smaller than the
-400 × 400 ground so terrain runs past the horizon.
+top-left, `size` is `(width, depth)` in metres. `Main.tscn` sets it
+to `(-250, -250, 500, 500)` — the tactical area around both towers at z = ±200,
+deliberately smaller than the 1 km ground so terrain runs past the horizon.
 
 Change this if you move the fighting, or orders will land in the wrong place.
 `flip_north` inverts the vertical axis. Height is filled in by a downward raycast
 against layer 1, so orders follow the sculpted terrain — verified reading −7.3 m
 in the river valley and 0.0 m on the tower pad.
+
+> **Scale note (Milestone 1.5).** The terrain is now built in code by
+> `ProceduralTerrain.gd` (1 km square, flat pads under both towers at z = ±200,
+> battle floor max slope 0.18). Its knobs are exports on `World/Battlefield`. The
+> two bullets below describe the original Blender terrain, whose constraints
+> the code version keeps at the larger scale.
 
 The terrain is generated by a height function, not sculpted by hand, so the two
 constraints it has to respect are worth knowing:
@@ -388,9 +392,10 @@ when reinforcements have a real source. That source calls `UnitSpawner.spawn()`,
 the same function the buttons call.
 
 To change where the armies muster, edit `friendly_muster` / `enemy_muster` on
-`World/UnitSpawner`. They sit at z = ±22 so that the gap is inside a footman's
-`aggro_range` and the two lines charge on sight; widen it past 60 m and nothing
-happens until you order them forward.
+`World/UnitSpawner`. They sit at z = ±150, 50 m in front of each tower. The gap is far beyond
+`aggro_range`, so the armies do not charge on sight: idle units march on the
+enemy ward and meet in the middle. Measured headless with no player input: first
+contact at ~25 s, the enemy wins at ~3 min 50 s.
 
 ---
 
@@ -428,7 +433,7 @@ Y = 0.001, and the paper block is flush with the page footprint (±0.160 ×
 | Asset | Replaces | Notes |
 |---|---|---|
 | **Map sheet and right hand** | nothing | Same recipe as the book: paper edges, curl and a hand resting on it, around a 0.30 m square at (0.26, −0.19, −0.46) rotated (−58, −16, 0). Model it in Blender's XZ plane facing −Y, body at Y > 0.001. |
-| **Parapet** | `TowerParapet.gd` | Procedural crenellations stand in now. A real model brings stone courses, wear and a wider ledge for the map to sit on. Floor surface must stay at y = 30 relative to `TowerRig`. |
+| **Parapet** | `TowerParapet.gd` | Procedural crenellations stand in now. A real model brings stone courses, wear and a wider ledge for the map to sit on. Floor surface must stay at y = 60 relative to `TowerRig`. |
 | **Two castles** | — | The silhouettes anchoring the concept art's horizon. |
 | **Soldier** | `SoldierVisual.gd` | ~300 tris, one silhouette per team, colour-swapped by material. **Origin at the feet**, about 1.8 m tall, to match the capsule and the health bar height already in the unit scenes. Needs a weapon bone to swing and a nock point for arrows; see `SoldierVisual`'s header for the three functions the replacement must provide. |
 

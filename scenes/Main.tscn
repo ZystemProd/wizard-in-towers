@@ -7,7 +7,8 @@
 [ext_resource type="Script" uid="uid://dk3gdsu5ki7g8" path="res://scripts/ui/DiegeticSurface.gd" id="6_surface"]
 [ext_resource type="Script" uid="uid://b64pulw607ll1" path="res://scripts/world/TowerParapet.gd" id="7_parapet"]
 [ext_resource type="PackedScene" uid="uid://cfy8562ei2y50" path="res://assets/models/book_left_hand.glb" id="8_bookmodel"]
-[ext_resource type="PackedScene" uid="uid://coo5k18cg4ujm" path="res://assets/models/terrain.glb" id="9_terrain"]
+[ext_resource type="Script" path="res://scripts/world/ProceduralTerrain.gd" id="9_terrain"]
+[ext_resource type="Script" path="res://scripts/world/SquadBanners.gd" id="17_banners"]
 [ext_resource type="PackedScene" path="res://scenes/units/Footman.tscn" id="10_footman"]
 [ext_resource type="PackedScene" path="res://scenes/units/Archer.tscn" id="11_archer"]
 [ext_resource type="Script" uid="uid://smu2kjkvuhby" path="res://scripts/world/UnitSpawner.gd" id="12_spawner"]
@@ -68,7 +69,8 @@ light_energy = 1.05
 shadow_enabled = true
 directional_shadow_max_distance = 700.0
 
-[node name="Battlefield" parent="World" unique_id=2112965478 instance=ExtResource("9_terrain")]
+[node name="Battlefield" type="Node3D" parent="World" unique_id=2112965478]
+script = ExtResource("9_terrain")
 
 [node name="TowerRig" type="Node3D" parent="World" unique_id=1059255933]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 200)
@@ -190,6 +192,9 @@ team = 1
 [node name="EnemyWizard" type="Node3D" parent="World"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -200)
 script = ExtResource("15_wizard")
+
+[node name="SquadBanners" type="Node3D" parent="World"]
+script = ExtResource("17_banners")
 
 [node name="UI" type="CanvasLayer" parent="." unique_id=1264063133]
 

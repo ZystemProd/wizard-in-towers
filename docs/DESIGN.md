@@ -110,7 +110,7 @@ pass. Headless, with no player input, the enemy wins in about two minutes —
 the player's spells are meant to turn that around. **Phase 3, the playtest,
 is next.** Its notes decide Milestone 2.
 
-## Milestone 1.5 — scale up the battlefield (current focus)
+## Milestone 1.5 — scale up the battlefield (built 2026-12-17, awaiting playtest)
 
 From the first playtest (2026-12-17): squads and drawn paths feel good, but the
 field is cramped. The player wants room to manoeuvre and to *see* where the
