@@ -28,6 +28,13 @@ extends Control
 @export var defeat_color: Color = Color(0.85, 0.20, 0.15)
 @export var result_font_size: int = 96
 
+@export_group("Notices")
+## Seconds a notice stays on screen.
+@export var notice_seconds: float = 2.5
+@export var notice_color: Color = Color(1.0, 0.92, 0.7)
+
+var _notice: Label
+var _notice_left: float = 0.0
 var _bars: Dictionary = {}  # Unit.Team -> ProgressBar
 var _result: Label
 
@@ -38,6 +45,7 @@ func _ready() -> void:
 	_build()
 	GameEvents.ward_changed.connect(_on_ward_changed)
 	GameEvents.match_ended.connect(_on_match_ended)
+	GameEvents.cast_failed.connect(_on_cast_failed)
 
 
 func _build() -> void:
@@ -65,6 +73,20 @@ func _build() -> void:
 	_result.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	_result.visible = false
 	add_child(_result)
+
+	# Under the ward bars. Teleport refusals and "tower lost" land here.
+	_notice = Label.new()
+	_notice.name = "Notice"
+	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_notice.position.y = 70.0
+	_notice.add_theme_font_size_override("font_size", 22)
+	_notice.add_theme_constant_override("outline_size", 6)
+	_notice.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_notice.add_theme_color_override("font_color", notice_color)
+	_notice.visible = false
+	add_child(_notice)
 
 
 func _make_row(title: String, team: int, colour: Color) -> Control:
@@ -100,6 +122,28 @@ func _make_row(title: String, team: int, colour: Color) -> Control:
 
 	_bars[team] = bar
 	return row
+
+
+func _process(delta: float) -> void:
+	if _notice_left > 0.0:
+		_notice_left -= delta
+		if _notice_left <= 0.0:
+			_notice.visible = false
+
+
+## A failure with no spell is a notice for the player (teleport refused, tower
+## lost); one with a spell is the spellbook's business.
+func _on_cast_failed(spell: SpellData, reason: String) -> void:
+	if spell != null:
+		return
+	_notice.text = reason
+	_notice.visible = true
+	_notice_left = notice_seconds
+
+
+## The notice text now showing, or "". For tests.
+func notice_text() -> String:
+	return _notice.text if _notice != null and _notice.visible else ""
 
 
 func _on_ward_changed(team: int, current: float, maximum: float) -> void:
