@@ -303,39 +303,33 @@ func _build_water() -> MeshInstance3D:
 	var half := size * 0.5
 	var half_width := river_width * 1.6
 	var segments := int(round(size / 8.0))
+	# Columns across the river. Depth is written per vertex, and the foam line
+	# is where interpolated depth crosses zero, so the mesh has to be fine
+	# enough to follow the bank: 3 m apart.
+	var cols := 48
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var prev_a := Vector3.ZERO
-	var prev_b := Vector3.ZERO
+	var prev: Array[Vector3] = []
 	for s in segments + 1:
 		var x := -half + size * s / segments
 		var cz := river_center(x)
-		var a := Vector3(x, water_level, cz - half_width)
-		var b := Vector3(x, water_level, cz + half_width)
+		var row: Array[Vector3] = []
+		for c in cols + 1:
+			row.append(Vector3(x, water_level, cz - half_width + 2.0 * half_width * c / cols))
 		if s > 0:
-			# Same winding as the ground (+x, then +z, clockwise from above).
-			# The reverse order faced down, so the surface was culled from
-			# above and the river was invisible from every tower.
-			for v in [prev_a, a, prev_b, a, b, prev_b]:
-				st.set_normal(Vector3.UP)
-				st.add_vertex(v)
-		prev_a = a
-		prev_b = b
-	var material := StandardMaterial3D.new()
-	material.albedo_color = water_color
-	# Matte enough that the low sun does not turn a stretch of river into a
-	# white mirror (seen in the 2026-12-17 screenshots from the tower).
-	material.roughness = 0.55
-	material.metallic = 0.0
-	# At the grazing angle from the tower the sun's highlight still washed a
-	# stretch white at roughness 0.55, so the water has no highlight at all.
-	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	material.metallic_specular = 0.0
-	# A little self-light, so the band still reads blue through the haze and
-	# in the tower's long shadow.
-	material.emission_enabled = true
-	material.emission = water_color
-	material.emission_energy_multiplier = 0.4
+			for c in cols:
+				# Same winding as the ground (+x, then +z, clockwise from above).
+				# The reverse order faced down, so the surface was culled from
+				# above and the river was invisible from every tower.
+				for v in [prev[c], row[c], prev[c + 1], row[c], row[c + 1], prev[c + 1]]:
+					st.set_normal(Vector3.UP)
+					# UV.x = water depth in metres, read by River.gdshader.
+					st.set_uv(Vector2(water_level - height_at(v.x, v.z), 0.0))
+					st.add_vertex(v)
+		prev = row
+	var material := ShaderMaterial.new()
+	material.shader = load("res://assets/shaders/River.gdshader")
+	material.set_shader_parameter("mid_color", water_color)
 	var water := MeshInstance3D.new()
 	water.name = "Water"
 	water.mesh = st.commit()
