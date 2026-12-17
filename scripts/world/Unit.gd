@@ -102,6 +102,22 @@ enum Role { MELEE, RANGED }
 @export var arrow_speed: float = 42.0
 @export var arrow_arc: float = 1.4
 
+@export_group("Concealment")
+## Seconds a hidden soldier stays revealed after starting an attack. A blow or
+## an arrow gives the position away; 5 s is the agreed starting value
+## (DESIGN.md, Milestone 2b), long enough to answer with a Fireball.
+@export var attack_reveal_time: float = 5.0
+## A living enemy soldier this close, flat on the ground, reveals a hidden one
+## for as long as it stays. 30 m is inside every aggro_range (40-60 m), so a
+## squad walking into an ambush finds it before swords cross but not from
+## across the field.
+@export var reveal_distance: float = 30.0
+## Seconds between forest and proximity checks. A soldier walking 10 m/s moves
+## 2 m in that time, well under the 30 m reveal ring, and 28 men a side each
+## scanning the other side five times a second is ~4000 distance checks a
+## second: nothing.
+@export var concealment_interval: float = 0.2
+
 @export_group("Scene wiring")
 ## Shown while this unit is selected on the map.
 @export var highlight: Node3D
@@ -160,6 +176,17 @@ var _dead: bool = false
 ## Set when a ward breaks. A finished match leaves everyone standing.
 var _match_over: bool = false
 
+## Hidden from the other side right now. Cached so is_hidden() is free for the
+## map and the AI, which ask about every soldier.
+var _hidden: bool = false
+## The unburned forest this soldier stands in, from the last check, or null.
+var _cover: ForestPatch = null
+## A living enemy soldier was within reveal_distance at the last check.
+var _enemy_near: bool = false
+## Seconds left of the reveal from attacking (or from reveal()).
+var _reveal_left: float = 0.0
+var _concealment_left: float = 0.0
+
 
 func _ready() -> void:
 	health = max_health
@@ -190,8 +217,12 @@ func _ready() -> void:
 	# scan on the same frame forever after.
 	_retarget_left = randf() * retarget_interval
 	_separation_left = randf() * separation_interval
+	# Not checked here: the spawner places the unit after adding it, so the
+	# position is not final yet. The first check runs within one interval.
+	_concealment_left = randf() * concealment_interval
 
 	GameEvents.match_ended.connect(_on_match_ended)
+	GameEvents.forest_burned.connect(_on_forest_burned)
 	# A unit spawned after the end never heard the signal.
 	if TowerWard.match_is_over(get_tree()):
 		_on_match_ended(-1)
@@ -200,6 +231,8 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
+
+	_advance_concealment(delta)
 
 	if _match_over:
 		# Still fall onto the ground and keep spacing, but take no steps of our own.
@@ -391,14 +424,18 @@ func _acquire_target() -> void:
 		return
 	if not _has_live_ward():
 		_ward = TowerWard.target_for(self, team)
-	if _has_live_target() and _ground_distance_to(_target) <= aggro_range:
+	# A held target that slips into cover is lost, like any other hidden man.
+	if _has_live_target() and not _target.is_hidden() \
+			and _ground_distance_to(_target) <= aggro_range:
 		return
 
 	var best: Unit = null
 	var best_distance := aggro_range
 	for node in get_tree().get_nodes_in_group(enemy_group()):
 		var other := node as Unit
-		if other == null or other.is_dead():
+		# Hidden enemies are skipped, but anyone within reveal_distance of this
+		# unit is revealed by it, so a fight at close quarters still happens.
+		if other == null or other.is_dead() or other.is_hidden():
 			continue
 		var distance := _ground_distance_to(other)
 		if distance < best_distance:
@@ -493,6 +530,9 @@ func _begin_attack(at: Node3D) -> void:
 
 	_swing_target = at
 	_windup_left = attack_windup
+	# Revealed from the swing's start, not the blow: the attack animation
+	# plays from here, and an invisible sword arm would be the only tell.
+	reveal(attack_reveal_time)
 	_cooldown_left = attack_cooldown
 	if visual != null:
 		visual.play_attack(attack_windup, attack_cooldown - attack_windup)
@@ -580,6 +620,9 @@ func _die() -> void:
 	_target = null
 	_swing_target = null
 	selected = false
+	# The fall is shown: a body appearing out of the trees tells the player
+	# their spell found something, and the dead hide nothing any more.
+	_set_hidden(false)
 
 	remove_from_group(GROUP_ALL)
 	remove_from_group(own_group())
@@ -602,6 +645,81 @@ func _die() -> void:
 	fall.tween_property(self, "position:y", position.y - 1.6, 0.8) \
 			.set_ease(Tween.EASE_IN)
 	fall.tween_callback(queue_free)
+
+
+# -----------------------------------------------------------------------------
+# Concealment (Milestone 2b)
+# -----------------------------------------------------------------------------
+
+## True while the other side cannot see this soldier: inside an unburned
+## ForestPatch, no living enemy soldier within reveal_distance, and not
+## revealed by an attack. Every "who can see him" check goes through here.
+func is_hidden() -> bool:
+	return _hidden
+
+
+## Shows this soldier for at least `seconds`, even inside a forest. A longer
+## reveal already running is not shortened.
+func reveal(seconds: float) -> void:
+	_reveal_left = maxf(_reveal_left, seconds)
+	_apply_concealment()
+
+
+func _advance_concealment(delta: float) -> void:
+	if _reveal_left > 0.0:
+		_reveal_left = maxf(0.0, _reveal_left - delta)
+	_concealment_left -= delta
+	if _concealment_left <= 0.0:
+		_concealment_left = concealment_interval
+		_scan_concealment()
+	# Cheap, so every frame: an attack reveal ends on the frame it runs out.
+	_apply_concealment()
+
+
+## Which forest covers this soldier, and whether an enemy is close enough to
+## see into it. The enemy scan only runs for a soldier in cover, which on most
+## frames is nobody.
+func _scan_concealment() -> void:
+	_cover = ForestPatch.cover_at(get_tree(), global_position)
+	_enemy_near = false
+	if _cover == null:
+		return
+	var reach_squared := reveal_distance * reveal_distance
+	for node in get_tree().get_nodes_in_group(enemy_group()):
+		var other := node as Unit
+		if other == null or other.is_dead():
+			continue
+		if _flat(other.global_position - global_position).length_squared() <= reach_squared:
+			_enemy_near = true
+			return
+
+
+func _apply_concealment() -> void:
+	var covered := _cover != null and is_instance_valid(_cover) and not _cover.is_burned
+	_set_hidden(not _dead and covered and not _enemy_near and _reveal_left <= 0.0)
+
+
+## The one place _hidden changes, so the signal fires exactly on a flip.
+## Only the enemy's soldiers vanish from the 3D view: the player always sees
+## their own. Toggling the whole unit hides the body, health bar and highlight
+## together without touching the health bar's own show-when-hurt logic.
+func _set_hidden(hidden: bool) -> void:
+	if hidden == _hidden:
+		return
+	_hidden = hidden
+	if team == Team.ENEMY:
+		visible = not hidden
+	GameEvents.unit_concealment_changed.emit(self, hidden)
+
+
+## A burn takes the cover away at once, not at the next check, so the reveal
+## lands with the Fireball. Rescanning (rather than just dropping cover) keeps a
+## soldier hidden if he also stands in a second, unburned patch.
+func _on_forest_burned(forest: Node3D) -> void:
+	if _dead or forest != _cover:
+		return
+	_scan_concealment()
+	_apply_concealment()
 
 
 # -----------------------------------------------------------------------------

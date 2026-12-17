@@ -42,6 +42,8 @@ func _ready() -> void:
 ## Unit.take_damage, so a Shield dome over the target soaks it.
 func _on_enemy_spell_cast(spell: SpellData, target_position: Vector3) -> void:
 	_spawn_flash(target_position, spell.color, spell.effect_radius)
+	if spell.id == SpellLibrary.FIREBALL:
+		_burn_forests(target_position, spell.effect_radius)
 	if spell.targeting == SpellData.Targeting.POINT:
 		_damage_area(target_position, spell.effect_radius, Unit.GROUP_FRIENDLY)
 
@@ -75,7 +77,19 @@ func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) 
 ## Unit.take_damage, so a Shield raised while the ball was in the air counts.
 func _detonate(at: Vector3, spell: SpellData, group: StringName) -> void:
 	_spawn_flash(at, spell.color, spell.effect_radius)
+	_burn_forests(at, spell.effect_radius)
 	_damage_area(at, spell.effect_radius, group)
+
+
+## Sets alight every unburned ForestPatch the blast circle reaches (Milestone
+## 2b). Burned before the damage is applied, so the soldiers it reveals are
+## revealed as the blast lands. The burn itself deals no damage: fire here only
+## takes the cover away.
+func _burn_forests(centre: Vector3, radius: float) -> void:
+	for node in get_tree().get_nodes_in_group(ForestPatch.GROUP):
+		var forest := node as ForestPatch
+		if forest != null and not forest.is_burned and forest.overlaps_circle(centre, radius):
+			forest.burn()
 
 
 ## The world point the player's Fireball leaves from. Falls back to a point
