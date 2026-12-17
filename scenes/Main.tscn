@@ -12,6 +12,9 @@
 [ext_resource type="PackedScene" path="res://scenes/units/Archer.tscn" id="11_archer"]
 [ext_resource type="Script" uid="uid://smu2kjkvuhby" path="res://scripts/world/UnitSpawner.gd" id="12_spawner"]
 [ext_resource type="Script" uid="uid://q5tcp72r5j72" path="res://scripts/ui/DebugSpawnPanel.gd" id="13_debug"]
+[ext_resource type="Script" path="res://scripts/world/TowerWard.gd" id="14_ward"]
+[ext_resource type="Script" path="res://scripts/world/EnemyWizard.gd" id="15_wizard"]
+[ext_resource type="Script" path="res://scripts/ui/MatchHud.gd" id="16_hud"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
 sky_top_color = Color(0.29, 0.42, 0.58, 1)
@@ -157,6 +160,33 @@ units_root = NodePath("../Units")
 [node name="SpellEffects" type="Node3D" parent="World" unique_id=391730597]
 script = ExtResource("5_fx")
 
+[node name="EnemyTowerRig" type="Node3D" parent="World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -80)
+
+[node name="TowerShaft" type="MeshInstance3D" parent="World/EnemyTowerRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 15, 0)
+mesh = SubResource("Mesh_tower")
+
+[node name="Parapet" type="Node3D" parent="World/EnemyTowerRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
+script = ExtResource("7_parapet")
+wall_height = 0.85
+stone_color = Color(0.6, 0.55, 0.47, 1)
+
+[node name="FriendlyWard" type="Node3D" parent="World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 80)
+script = ExtResource("14_ward")
+team = 0
+
+[node name="EnemyWard" type="Node3D" parent="World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -80)
+script = ExtResource("14_ward")
+team = 1
+
+[node name="EnemyWizard" type="Node3D" parent="World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -80)
+script = ExtResource("15_wizard")
+
 [node name="UI" type="CanvasLayer" parent="." unique_id=1264063133]
 
 [node name="HUD" type="Control" parent="UI" unique_id=1838017882]
@@ -199,3 +229,13 @@ offset_right = 246.0
 offset_bottom = 216.0
 script = ExtResource("13_debug")
 spawner = NodePath("../../../World/UnitSpawner")
+
+[node name="MatchHud" type="Control" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("16_hud")

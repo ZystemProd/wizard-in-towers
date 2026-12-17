@@ -105,6 +105,11 @@ soldiers, the direction is wrong and should change before any art is made.
 | 2 | manager | Wire `Main.tscn`: enemy tower + wards, `EnemyWizard`, HUD nodes. Run `qa`. Merge. Update `SETUP.md`. |
 | 3 | you | Play it. Is it fun? |
 
+**Status (2026-12-17):** phases 1 and 2 done and merged; all headless tests
+pass. Headless, with no player input, the enemy wins in about two minutes —
+the player's spells are meant to turn that around. **Phase 3, the playtest,
+is next.** Its notes decide Milestone 2.
+
 ## Open questions
 
 - Does the enemy wizard also draw runes (visible to the player), or just cast?

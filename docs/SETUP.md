@@ -33,8 +33,12 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/UnitSpawner.gd` | `Node3D` | Places units at the correct ground height. |
 | `scripts/world/SpellEffects.gd` | `Node3D` | Placeholder VFX + damage so the loop is playable today. |
 | `scripts/world/ShieldDome.gd` | `Node3D` | A cast Shield: a damage pool friendly units inside it draw on first. |
+| `scripts/world/TowerWard.gd` | `Node3D` | A tower's health. Units attack the enemy's; when one breaks the match ends. |
+| `scripts/world/EnemyWizard.gd` | `Node3D` | The opponent: a telegraphed Fireball at your densest cluster every 8 s. |
+| `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
+| `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
-| `tests/shield_test.gd` | — | Headless check of shield absorption, overflow, team and radius. |
+| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, map. Each loads `tests/cases/*_case.gd` at runtime. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -73,11 +77,16 @@ Main                                    (Node3D)
 │   ├── Units                           (Node3D)  empty; filled at runtime
 │   ├── Projectiles                     (Node3D)  group "projectile_root"
 │   ├── UnitSpawner                     ← UnitSpawner.gd
-│   └── SpellEffects                    ← SpellEffects.gd
+│   ├── SpellEffects                    ← SpellEffects.gd
+│   ├── EnemyTowerRig                   (Node3D) at (0, 0, −80): placeholder shaft + parapet
+│   ├── FriendlyWard                    ← TowerWard.gd, team 0, at (0, 0, 80)
+│   ├── EnemyWard                       ← TowerWard.gd, team 1, at (0, 0, −80)
+│   └── EnemyWizard                     ← EnemyWizard.gd, at (0, 0, −80)
 └── UI                                  (CanvasLayer)
     └── HUD                             (Control) full rect, mouse_filter IGNORE
         ├── Reticle                     (Control) crosshair, mouse_filter IGNORE
-        └── DebugPanel                  ← DebugSpawnPanel.gd, F1 toggles
+        ├── DebugPanel                  ← DebugSpawnPanel.gd, F1 toggles
+        └── MatchHud                    ← MatchHud.gd, full rect, mouse_filter IGNORE
 ```
 
 **No units are placed by hand.** `UnitSpawner` deploys the opening armies on the
@@ -204,10 +213,11 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 | Right click | On the page | Wipe the current stroke. |
 | Left click | Battlefield | Cast the armed spell at that point. |
 | Right click | Battlefield | Cancel the armed spell. |
-| Click | On the map | Select the nearest friendly unit. |
-| Drag | On the map | Box-select friendly units. |
+| Click | On the map | Select the whole squad of the nearest friendly soldier (or click its flag). |
+| Drag from a squad | On the map | Draw an ink arrow; on release the squad marches there in formation. Dragging a selected squad brings the rest of the selection. |
+| Drag from paper | On the map | Box-select every squad the box touches. |
 | Shift + click/drag | On the map | Add to the selection. |
-| Right click | On the map | Order the selection to move there. |
+| Right click | On the map | Fallback order: move the selection there. |
 | F | Anywhere | Raise or lower the spellbook. It starts lowered. |
 | Escape | Anywhere | Cancel the armed spell; press again to free the cursor. |
 | Middle mouse (hold) | — | Head-look, if enabled on `Player`. |
@@ -312,13 +322,23 @@ constraints it has to respect are worth knowing:
 ## 7. How a battle runs
 
 Everything lives in `Unit.gd`. There is no commander, no squad object and no
-behaviour tree: each soldier decides for itself every physics frame.
+behaviour tree: each soldier decides for itself every physics frame. A squad is
+only a shared `squad_id`; the map uses it to select and order soldiers together.
 
 **Orders outrank instinct.** A unit with a destination from the map walks to it
 and only strikes what comes within reach on the way. A unit with no destination
 looks for the nearest living enemy inside `aggro_range`, closes to just inside
 `attack_range`, and attacks. Arriving at a destination clears it, so an ordered
 squad fights again once it gets where it was sent.
+
+**With no enemy in reach, units march on the enemy tower** and attack its
+`TowerWard` from its edge (`radius` 6 m); archers shoot real arrows at it. Each
+ward has 2400 health — about a minute for one footman squad. When a ward breaks
+it emits `match_ended` once, and every unit stops and refuses further orders.
+
+**Opening deployment:** three squads a side — Footmen A and B (3 each) 14 m
+apart, Archers (3) between them 5 m back. Squad ids are unique across both
+teams, so the enemy's flags read 4–6 on the map.
 
 **Attacks are resolved by distance, in code** — never by collision. A blow
 therefore cannot be lost to a physics tick landing at an awkward moment.
@@ -496,6 +516,13 @@ Deliberate stubs, not oversights:
 - **Arrows never miss.** They interpolate to a live target rather than being
   simulated, which is deliberate — see the header of `Arrow.gd`. Roll for a miss
   at the moment of firing when you want one.
+- **The enemy tower is a copy of yours.** Same placeholder shaft and parapet at
+  `(0, 0, −80)`. It needs its own silhouette.
+- **The enemy wizard only throws Fireball**, every 8 s at the densest friendly
+  cluster, and never shields or sends reinforcements. Left alone, its fireballs
+  win the opening fight and the enemy breaks your ward in about two minutes
+  (measured headless, no player input) — the player is meant to answer them.
+- **The ward bars are screen-space**, not diegetic. Fine until the HUD gets art.
 - **There is no formation or facing discipline.** Two lines that charge each
   other pass straight through and keep chasing. Units also do not collide with
   each other at all; a separation force is what keeps them apart.

@@ -109,6 +109,14 @@ Every one of these cost a debugging session. Do not rediscover them.
   which inverts the rotation. Prefer `position` and `rotation_degrees`, which
   round-trip exactly.
 
+**Headless tests**
+
+- A `--script` file, and every class it names, is compiled *before* autoloads
+  exist. Naming any class that uses `GameEvents` (Unit, TowerWard, TacticalMap,
+  …) fails to compile, and the test then hangs instead of quitting. Keep
+  `tests/*_test.gd` as a stub that `load()`s `tests/cases/*_case.gd` at
+  runtime — copy `tests/shield_test.gd`.
+
 **Physics**
 
 - A raycast in `_ready()` finds nothing: colliders are in the tree but the space
