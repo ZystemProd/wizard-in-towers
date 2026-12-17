@@ -14,8 +14,11 @@ extends PanelContainer
 ## Hidden at startup unless this is on. Toggle in game with `toggle_key`.
 @export var start_visible: bool = true
 @export var toggle_key: Key = KEY_F1
-## How many a shift-click spawns, for filling a field quickly.
-@export var bulk_count: int = 5
+## Soldiers per spawned squad. Matches the opening deployment, so a debug
+## squad reads and handles like any other on the map.
+@export var squad_size: int = 3
+## How many squads a shift-click spawns, for filling a field quickly.
+@export var bulk_squads: int = 3
 ## Seconds between refreshes of the unit tally.
 @export var count_interval: float = 0.25
 
@@ -58,8 +61,16 @@ func _spawn(team: Unit.Team) -> void:
 		return
 	# Reading the modifier here rather than from the button signal keeps this
 	# working whether the click came from the mouse or from a keyboard press.
-	var count := bulk_count if Input.is_key_pressed(KEY_SHIFT) else 1
-	spawner.spawn_squad(team, _selected_role(), count)
+	var squads := bulk_squads if Input.is_key_pressed(KEY_SHIFT) else 1
+	var muster := spawner.friendly_muster if team == Unit.Team.FRIENDLY \
+			else spawner.enemy_muster
+	for i in squads:
+		# Each squad gets its own spot in the muster area, so two clicks make two
+		# readable groups on the map rather than one blended crowd.
+		var centre := muster + Vector3(
+				randf_range(-0.5, 0.5) * spawner.muster_spread.x, 0.0,
+				randf_range(-0.5, 0.5) * spawner.muster_spread.y)
+		spawner.deploy_squad(team, _selected_role(), squad_size, centre)
 	_refresh_tally()
 
 
@@ -116,7 +127,7 @@ func _build() -> void:
 	column.add_child(_button("Clear field", Color(0.75, 0.73, 0.70), _clear))
 
 	var hint := Label.new()
-	hint.text = "shift-click spawns %d" % bulk_count
+	hint.text = "a squad of %d   ·   shift-click: %d squads" % [squad_size, bulk_squads]
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.60, 0.57))
 	column.add_child(hint)
