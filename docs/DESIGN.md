@@ -84,9 +84,26 @@ soldiers, the direction is wrong and should change before any art is made.
 4. **Tower ward + win/lose:** both towers have a ward; the match ends when one
    breaks.
 
-Rough role split: 1, 4 → `gameplay`; 2 → `gameplay` (squad logic) then
-`interface` (map selection); 3 → `interface`. New signals agreed by the
-manager first.
+### Contracts (agreed by the manager, already in the code)
+
+- **Signals** in `GameEvents`: `enemy_spell_telegraphed(spell, target_position,
+  delay)`, `enemy_spell_cast(spell, target_position)`, `ward_changed(team,
+  current, maximum)`, `match_ended(winner)`. Teams are `Unit.Team` values.
+- **`Unit.squad_id`** (`int`, −1 = none). Spawner sets it; the map reads it.
+- **`TowerWard`** (to be written by `gameplay`): a `Node3D` in group
+  `tower_wards` with `team: Unit.Team`, `take_damage(amount)`, `is_broken()`.
+  Units with no enemy in `aggro_range` advance on the enemy ward and attack it.
+- The enemy tower mirrors the player's: `TowerRig` at `(0, 0, 80)`, so the
+  enemy's sits at `(0, 0, −80)`.
+
+### Work split
+
+| Phase | Who | Task |
+|---|---|---|
+| 1 (parallel) | `gameplay` | Squads in `UnitSpawner` (opening army as 3 squads a side). `TowerWard` + units attacking it + `match_ended`. `EnemyWizard`: telegraphed Fireball at the densest friendly squad every ~8 s, with a ground marker during the delay. Enemy fireball damage to friendlies in `SpellEffects`. Tests for wards and squads. |
+| 1 (parallel) | `interface` | Map: click selects a whole squad; drag an arrow from a squad to order it (replaces right-click). Draw squad markers. Ward bars and a match-over message in `scripts/ui/`. |
+| 2 | manager | Wire `Main.tscn`: enemy tower + wards, `EnemyWizard`, HUD nodes. Run `qa`. Merge. Update `SETUP.md`. |
+| 3 | you | Play it. Is it fun? |
 
 ## Open questions
 

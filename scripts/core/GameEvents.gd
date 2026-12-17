@@ -58,3 +58,20 @@ signal units_selected(units: Array)
 ## A move order was issued from the map. `destination` is already converted
 ## into 3D world space by TacticalMap.map_to_world().
 signal move_order_issued(units: Array, destination: Vector3)
+
+# --- Match: enemy wizard, tower wards, win/lose --------------------------------
+
+## The enemy wizard began charging a spell. `delay` is the seconds until it
+## lands: the player's window to counter it.
+signal enemy_spell_telegraphed(spell: SpellData, target_position: Vector3, delay: float)
+
+## The enemy wizard's spell landed. Listeners apply its effect to the player's
+## side, the same way spell_cast works for the player's own spells.
+signal enemy_spell_cast(spell: SpellData, target_position: Vector3)
+
+## A tower ward's health changed. `team` is a Unit.Team value.
+signal ward_changed(team: int, current: float, maximum: float)
+
+## A ward broke and the match is over. `winner` is the Unit.Team value of the
+## side whose ward still stands.
+signal match_ended(winner: int)

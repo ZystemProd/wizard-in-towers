@@ -94,6 +94,9 @@ enum Role { MELEE, RANGED }
 @export var health_bar: HealthBar3D
 
 var health: float = 0.0
+## The squad this soldier fights in, or -1 for none. Set by UnitSpawner before
+## the unit enters the tree; the map selects and orders whole squads by it.
+var squad_id: int = -1
 ## Set by TacticalMap. A plain property so the map can toggle it without this
 ## class needing to know the map exists.
 var selected: bool = false:
