@@ -32,7 +32,9 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/Arrow.gd` | `Node3D` | An arrow in flight. Parametric, not a physics body. |
 | `scripts/world/UnitSpawner.gd` | `Node3D` | Places units at the correct ground height. |
 | `scripts/world/SpellEffects.gd` | `Node3D` | Placeholder VFX + damage so the loop is playable today. |
+| `scripts/world/ShieldDome.gd` | `Node3D` | A cast Shield: a damage pool friendly units inside it draw on first. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
+| `tests/shield_test.gd` | — | Headless check of shield absorption, overflow, team and radius. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -500,8 +502,12 @@ Deliberate stubs, not oversights:
 - **Movement is a straight line.** No pathfinding, so a hill or a river bend is
   walked straight through. `Unit.command_move_to()` is the single seam where a
   `NavigationAgent3D` goes once you bake a navmesh.
-- **Shield does nothing yet.** Recognised, costs mana, draws a dome, absorbs
-  nothing. `SpellEffects._on_spell_cast()` is where that goes.
+- **Shield is a simple damage pool.** A dome of `effect_radius` (10 m) soaks
+  150 damage for friendly units standing inside it, then collapses; it also
+  expires after 8 s. `Unit.take_damage()` asks `ShieldDome.absorb()` first, so
+  every source is covered. It does not block movement or stop arrows mid-air,
+  and it thins as the pool drains instead of showing a number. Tune
+  `shield_capacity` / `shield_duration` on `World/SpellEffects`.
 - **The surfaces are unshaded**, so the page stays readable at any time of day
   but does not catch the sunset. Turn off `unshaded` on `DiegeticSurface` once
   the art is in and you want it lit properly.

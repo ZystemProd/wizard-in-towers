@@ -394,6 +394,9 @@ func _projectile_parent() -> Node:
 func take_damage(amount: float) -> void:
 	if _dead:
 		return
+	amount = ShieldDome.absorb(self, amount)
+	if amount <= 0.0:
+		return
 	health = maxf(0.0, health - amount)
 	health_changed.emit(health, max_health)
 	if health_bar != null:

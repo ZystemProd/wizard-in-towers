@@ -13,6 +13,12 @@ extends Node3D
 ## How much a UNIT-targeted support spell restores.
 @export var support_heal: float = 40.0
 @export var flash_duration: float = 0.45
+## Damage a Shield dome soaks for friendly units inside it before collapsing.
+## About ten footman blows, or one dome per enemy squad's opening volley.
+@export var shield_capacity: float = 150.0
+## Seconds a dome lasts if never broken. Matches the spell's cooldown, so a
+## player who recasts on cooldown can keep one dome up but never stack two.
+@export var shield_duration: float = 8.0
 
 
 func _ready() -> void:
@@ -20,6 +26,11 @@ func _ready() -> void:
 
 
 func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) -> void:
+	if spell.id == SpellLibrary.SHIELD:
+		ShieldDome.spawn(self, target_position, spell.color, Unit.Team.FRIENDLY,
+				spell.effect_radius, shield_capacity, shield_duration)
+		return
+
 	_spawn_flash(target_position, spell.color, spell.effect_radius)
 
 	match spell.targeting:
@@ -27,10 +38,7 @@ func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) 
 			if collider is Unit:
 				(collider as Unit).heal(support_heal)
 		SpellData.Targeting.POINT:
-			# The shield is protective, so it does no damage. Give it real
-			# behaviour (an Area3D that absorbs incoming hits) when you get there.
-			if spell.id != SpellLibrary.SHIELD:
-				_damage_area(target_position, spell.effect_radius)
+			_damage_area(target_position, spell.effect_radius)
 		SpellData.Targeting.SELF:
 			pass
 
