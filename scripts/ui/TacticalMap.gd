@@ -88,6 +88,11 @@ extends Control
 @export var marker_pole_height: float = 14.0
 @export var marker_flag_size: Vector2 = Vector2(16.0, 11.0)
 @export var marker_font_size: int = 9
+## Squad health bar above each flag: the living soldiers' health as a share of
+## the squad's full strength. Replaces the per-soldier bars over their heads.
+@export var marker_bar_height: float = 3.0
+@export var health_good_color: Color = Color(0.35, 0.75, 0.30)
+@export var health_low_color: Color = Color(0.85, 0.22, 0.15)
 
 @export_group("Towers")
 ## Colour of a tower nobody holds.
@@ -724,6 +729,23 @@ func _banner_rect(centre: Vector2) -> Rect2:
 ## One banner per squad, both teams: a pole planted at the squad's centre and a
 ## flag numbered with its squad_id + 1. Squadless soldiers get no banner; their
 ## blip is the whole story.
+## Highest total max_health a squad has had, by squad id. The living members'
+## max_health alone shrinks as men die, which would hide the losses.
+var _squad_strength: Dictionary = {}
+
+
+## Share of a squad's full strength still standing, 0..1.
+func _squad_health_ratio(squad_id: int, members: Array[Node]) -> float:
+	var now := 0.0
+	var max_now := 0.0
+	for member in members:
+		now += float(member.get("health"))
+		max_now += float(member.get("max_health"))
+	var full := maxf(float(_squad_strength.get(squad_id, 0.0)), max_now)
+	_squad_strength[squad_id] = full
+	return clampf(now / full, 0.0, 1.0) if full > 0.0 else 1.0
+
+
 func _draw_squad_markers() -> void:
 	var font := get_theme_default_font()
 	for team_units in [_enemy_units(), _friendly_units()]:
@@ -738,6 +760,12 @@ func _draw_squad_markers() -> void:
 			var flag := _banner_rect(centre)
 			var squad_selected := is_friendly and selected.has(members[0])
 
+			var ratio := _squad_health_ratio(int(members[0].get("squad_id")), members)
+			var bar := Rect2(flag.position.x, flag.position.y - marker_bar_height - 2.0,
+					flag.size.x, marker_bar_height)
+			draw_rect(bar, Color(ink_color, 0.85), true)
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)),
+					health_low_color.lerp(health_good_color, ratio), true)
 			draw_line(centre, Vector2(centre.x, flag.end.y), ink_color, 1.5, true)
 			draw_circle(centre, 1.8, ink_color)
 			draw_rect(flag, colour.darkened(0.15), true)

@@ -233,8 +233,10 @@ func _build_visuals() -> void:
 	stone.roughness = 0.93
 
 	var shaft_mesh := CylinderMesh.new()
-	shaft_mesh.top_radius = 5.4
-	shaft_mesh.bottom_radius = 6.8
+	# Slimmer than the home towers (5.4 / 6.8) and without their foundation
+	# and turrets, so a capture tower never reads as a main base.
+	shaft_mesh.top_radius = 4.2
+	shaft_mesh.bottom_radius = 5.2
 	shaft_mesh.height = tower_height + shaft_sink
 	shaft_mesh.radial_segments = 24
 	shaft_mesh.material = stone

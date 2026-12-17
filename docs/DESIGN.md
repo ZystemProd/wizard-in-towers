@@ -128,7 +128,9 @@ enemy army is heading. Agreed numbers:
   musters, `aggro_range` and EnemyWizard targeting re-checked for the new
   distances.
 - **Readability:** soldiers are specks at 400 m, so each squad gets a numbered,
-  team-coloured **banner floating above it in the 3D world**.
+  team-coloured **banner floating above it in the 3D world**. *(Removed
+  2026-12-17 after playtest: the numbered flags on the map, where squads
+  are ordered, are enough.)*
 - **Pacing:** expect ~4–5 minute matches from the longer march; re-measure
   headless after the change.
 
@@ -185,6 +187,16 @@ There is no training system yet; this is how the army gets made.
   rune? Does the player hold a hand drawn from the loadout, or always see the
   whole set? Where do the cards sit diegetically — in the book, on the map?
 
+### Guards on the towers (idea, 2026-12-17)
+
+The player wants **neutral mobs guarding the towers** — at the first ones, or
+on every tower. A tower must be cleared of its guards before it can be
+captured. Not built yet. Two cautions from the terrain research: creep camps
+invite farming and pull toward micro (against pillar 2 and 3–5 minute
+matches), so keep them small and fixed — a few guards per tower, no respawn
+at first — and decide whether the *first* towers are guarded lightly (a
+speed bump) or the centre heavily (a prize).
+
 ### Terrain that affects units
 
 - **Rivers / water** slow units that wade through.
@@ -232,20 +244,22 @@ Technical caution: terrain spells should switch between pre-built states, not
 deform a live heightmap — new colliders need a physics frame before raycasts
 see them.
 
-## Milestone 2a — capturable towers (built 2026-12-17, awaiting playtest)
+## Milestone 2a — capturable towers
+
+**Scale (2026-12-17, after playtest): the battlefield was 1.5× bigger, then doubled again** — terrain 3 km, home towers at z = ±600 (1.2 km apart), muster at ±525, map bounds 1.5 km. The point is that each tower gives a different view, so teleporting means something. Soldiers run 10 / 8.5 m/s (were 6 / 5) to keep a crossing near 2 min. Distances in the table below are the scaled ones. Home towers are 90 m tall, capture towers 60 m. Expect longer matches; re-measure. (built 2026-12-17, awaiting playtest)
 
 First slice of the Milestone 2 sketch: neutral towers a squad can take, and a
 wizard who can teleport to the ones their side holds. Cards and terrain
 effects come after. The player asked for sensible defaults; these are them,
 all exported so a playtest can retune them.
 
-**Layout — three neutral towers, point-symmetric so neither side is favoured:**
+**Layout — five neutral towers, point-symmetric so neither side is favoured.** Playtest note: with one centre tower both armies fought over it at once, so each side now has two towers of its own to take first; the armies meet around the centre only after that.
 
 | Tower | Position | Note |
 |---|---|---|
+| Home West / Home East | (∓420, 0, 260) | The player's two own-half towers, out on the flanks, ~540 m from home. Teleporting here shows the field side-on (their `look_target` is the map centre). |
+| Enemy West / Enemy East | (∓420, 0, −260) | The enemy's, mirrored. |
 | Centre | (0, 0, 0) | On the river. Its flat pad dries a ford through the channel — a natural crossing to fight over. |
-| West | (−150, 0, 70) | The player's near flank (~200 m from home, ~310 m from the enemy). |
-| East | (150, 0, −70) | The enemy's near flank, mirroring West. |
 
 Each is a full 60 m tower like the home towers, so the view from it matches.
 Home towers cannot be captured; they keep their wards.

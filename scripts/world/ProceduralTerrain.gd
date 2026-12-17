@@ -22,7 +22,11 @@ const TERRAIN_LAYER := 1
 @export var terrain_seed: int = 1215
 
 @export_group("Pads")
-## Centres of the flat pads, one under each tower. Height is exactly 0 there.
+## Centres of the flat pads, one under each tower. The **y** component is the
+## pad's height: 0 for a pad on the plain, more for a tower on a hill (the home
+## towers are raised so the player looks down over the field). The terrain
+## eases to that height, over a wider blend the higher the pad, so the slope
+## stays walkable (about 0.35 for a 30 m hill).
 @export var pad_positions: Array[Vector3] = [Vector3(0, 0, 200), Vector3(0, 0, -200)]
 ## Radius of the fully flat part of each pad, in metres.
 @export var pad_radius: float = 40.0
@@ -98,7 +102,8 @@ func height_at(x: float, z: float) -> float:
 	var h := rolling + hills + river
 	for pad in pad_positions:
 		var d := Vector2(x - pad.x, z - pad.z).length()
-		h *= smoothstep(pad_radius, pad_radius + pad_blend, d)
+		var blend := pad_blend + absf(pad.y) * 3.0
+		h = lerpf(pad.y, h, smoothstep(pad_radius, pad_radius + blend, d))
 	return h
 
 
@@ -117,6 +122,13 @@ func build() -> void:
 
 	var cells := int(round(size / cell_size))
 	var n := cells + 1
+	# A 16-bit index buffer holds 65 535 vertices. Past that Godot switches to
+	# 32-bit indices, which is untested on the target GPU (an RX 5700 XT on
+	# D3D12, which has been unstable here), so stay under it: 1500 m at 6 m cells
+	# is 63 001 vertices. (The blue-sky playtest on 2026-12-17 turned out to be
+	# the main-base banner, not this; the limit is kept as a precaution.)
+	if n * n > 65535:
+		push_warning("ProceduralTerrain: %d vertices is over 65535 (32-bit indices, untested here). Consider raising cell_size." % (n * n))
 	var origin := -size * 0.5
 	var step := size / cells
 
@@ -219,7 +231,8 @@ func _color_at(x: float, z: float, h: float, normal: Vector3) -> Color:
 	c = c.lerp(dirt_color, smoothstep(0.78, 0.55, normal.y) * 0.8)
 	# Worn path along the tower-to-tower axis, fading out toward the hills.
 	var path := smoothstep(14.0, 4.0, absf(x - river_center_axis(z)))
-	path *= smoothstep(280.0, 220.0, absf(z))
+	var reach := absf(pad_positions[0].z) if pad_positions.size() > 0 else 200.0
+	path *= smoothstep(reach * 1.4, reach * 1.1, absf(z))
 	c = c.lerp(dirt_color.lerp(c, 0.25 + tint * 0.3), path * 0.85)
 	return c
 

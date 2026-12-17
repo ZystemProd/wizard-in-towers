@@ -33,7 +33,8 @@ func run() -> void:
 				consistent = false
 		_check("squad %d: one id, team and role" % first.squad_id, int(consistent), 1)
 		_check("squad %d: has an id" % first.squad_id, int(first.squad_id >= 0), 1)
-		_check("squad %d: three soldiers" % first.squad_id, squad.size(), 3)
+		var wanted_size := 10 if first.role == Unit.Role.MELEE else 8
+		_check("squad %d: full strength" % first.squad_id, squad.size(), wanted_size)
 		ids[first.squad_id] = true
 
 		var centroid := Vector3.ZERO
@@ -49,7 +50,7 @@ func run() -> void:
 				int(widest <= limit), 1)
 		per_team[first.team].append(centroid)
 
-	_check("eighteen soldiers", total, 18)
+	_check("fifty-six soldiers", total, 56)
 	_check("ids unique across both teams", ids.size(), 6)
 
 	for team in per_team:

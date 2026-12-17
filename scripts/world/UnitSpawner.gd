@@ -27,15 +27,17 @@ extends Node3D
 ## Units given to each side when the scene starts. Zero on both leaves an empty
 ## field for the debug panel to fill. Footmen are split into two squads (A gets
 ## the odd one), archers form a third.
-@export var opening_footmen: int = 6
-@export var opening_archers: int = 3
+## Playtest 2026-12-17: squads were too small to read as units, so footman
+## squads are 10 strong and the archer squad 8 (28 a side, was 9).
+@export var opening_footmen: int = 20
+@export var opening_archers: int = 8
 ## Distance between the centres of neighbouring squads along the line, in
 ## metres. Wide enough that a Fireball (6 m radius) over one squad does not
 ## reach the next, so the enemy wizard always has to choose.
-@export var squad_spacing: float = 14.0
+@export var squad_spacing: float = 20.0
 ## Size of the rectangle one squad is scattered across. Tight enough to read as
 ## one group from the tower, loose enough that separation is not fighting it.
-@export var squad_spread: Vector2 = Vector2(6.0, 5.0)
+@export var squad_spread: Vector2 = Vector2(10.0, 8.0)
 ## How far the archers stand behind the footmen, towards their own tower.
 @export var archer_setback: float = 5.0
 

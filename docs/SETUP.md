@@ -28,18 +28,20 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/TowerParapet.gd` | `Node3D` | Procedural crenellated tower top. Placeholder for the Blender model. |
 | `scripts/world/Unit.gd` | `CharacterBody3D` | A soldier: orders, target selection, attacking, dying. |
 | `scripts/world/SoldierVisual.gd` | `Node3D` | Procedural box soldier with a swinging weapon arm. Placeholder. |
-| `scripts/world/HealthBar3D.gd` | `Node3D` | Camera-facing bar above a unit. Hidden while unhurt. |
+| `scripts/world/HealthBar3D.gd` | `Node3D` | Camera-facing bar above a unit. **Unused** since 2026-12-17: the unit scenes no longer carry one, and each squad's health shows as a bar over its flag on the map instead. `Unit` still drives one if a scene adds it. |
 | `scripts/world/Arrow.gd` | `Node3D` | An arrow in flight. Parametric, not a physics body. |
 | `scripts/world/UnitSpawner.gd` | `Node3D` | Places units at the correct ground height. |
 | `scripts/world/SpellEffects.gd` | `Node3D` | Placeholder VFX + damage so the loop is playable today. |
 | `scripts/world/ShieldDome.gd` | `Node3D` | A cast Shield: a damage pool friendly units inside it draw on first. |
 | `scripts/world/TowerWard.gd` | `Node3D` | A tower's health. Units attack the enemy's; when one breaks the match ends. |
+| `scripts/world/MainBase.gd` | `Node3D` | Dresses a home tower as the main base: foundation, four turrets, team banner. Home towers stand on 30 m hills, so a 60 m shaft puts the player at 90 m, over the 60 m capture towers. |
 | `scripts/world/CaptureTower.gd` | `Node3D` | A neutral mid-field tower: capture rules, owner flag and ring, where the player stands on arrival. |
 | `scripts/world/EnemyWizard.gd` | `Node3D` | The opponent: a telegraphed Fireball at your densest cluster every 8 s. |
+| `scripts/world/EnemyCommander.gd` | `Node` | Orders enemy squads to the nearest tower the enemy does not hold yet; releases them to attack the ward when none is left. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
-| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, map, capture, teleport. Each loads `tests/cases/*_case.gd` at runtime. |
+| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport. Each loads `tests/cases/*_case.gd` at runtime. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -58,12 +60,12 @@ Main                                    (Node3D)
 ├── World                               (Node3D)
 │   ├── WorldEnvironment                sunset sky + light haze
 │   ├── Sun                             (DirectionalLight3D)  low, warm, backlit
-│   ├── Battlefield                     ← ProceduralTerrain.gd: 1 km square height field,
+│   ├── Battlefield                     ← ProceduralTerrain.gd: 3 km square height field,
 │   │                                     trimesh collider on layer 1, water ribbon (no collider)
-│   ├── TowerRig                        (Node3D)  at (0, 0, 200)
+│   ├── TowerRig                        (Node3D)  at (0, 30, 600), on a 30 m hill
 │   │   ├── TowerShaft                  (MeshInstance3D) placeholder cylinder
-│   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 60
-│   │   └── Player                      ← PlayerController.gd, at (0, 62.2, −3.6)
+│   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 60 of its rig (home rigs sit at y = 30 on a hill)
+│   │   └── Player                      ← PlayerController.gd, at (0, 62.2, −3.6) of its rig, 92.2 m above sea level
 │   │       └── CameraPivot             (Node3D) pitched −20°
 │   │           └── Camera3D            the fixed first-person camera
 │   │               ├── SpellbookSurface  ← DiegeticSurface.gd   collision_layer 16
@@ -77,15 +79,15 @@ Main                                    (Node3D)
 │   ├── Projectiles                     (Node3D)  group "projectile_root"
 │   ├── UnitSpawner                     ← UnitSpawner.gd
 │   ├── SpellEffects                    ← SpellEffects.gd
-│   ├── EnemyTowerRig                   (Node3D) at (0, 0, −200): placeholder shaft + parapet
-│   ├── FriendlyWard                    ← TowerWard.gd, team 0, at (0, 0, 200)
-│   ├── EnemyWard                       ← TowerWard.gd, team 1, at (0, 0, −200)
-│   ├── EnemyWizard                     ← EnemyWizard.gd, at (0, 0, −200)
-│   ├── SquadBanners                    ← SquadBanners.gd
+│   ├── EnemyTowerRig                   (Node3D) at (0, 30, −600): placeholder shaft + parapet
+│   ├── FriendlyWard                    ← TowerWard.gd, team 0, at (0, 30, 600)
+│   ├── EnemyWard                       ← TowerWard.gd, team 1, at (0, 30, −600)
+│   ├── EnemyWizard                     ← EnemyWizard.gd, at (0, 30, −600)
+│   ├── EnemyCommander                  ← EnemyCommander.gd
 │   └── CaptureTowers                   (Node3D)
 │       ├── CentreTower                 ← CaptureTower.gd, at (0, 0, 0)
-│       ├── WestTower                   ← CaptureTower.gd, at (−150, 0, 70)
-│       └── EastTower                   ← CaptureTower.gd, at (150, 0, −70)
+│       ├── HomeWestTower / HomeEastTower     ← CaptureTower.gd, at (∓420, 0, 260)
+│       └── EnemyWestTower / EnemyEastTower   ← CaptureTower.gd, at (∓420, 0, −260)
 └── UI                                  (CanvasLayer)
     └── HUD                             (Control) full rect, mouse_filter IGNORE
         ├── Reticle                     (Control) crosshair, mouse_filter IGNORE
@@ -163,7 +165,7 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
    shadows reaching 700 m (`directional_shadow_max_distance`; the 100 m default
    leaves the far field unshadowed), and a `Node3D` named `Battlefield` running
    `ProceduralTerrain.gd`, placed **before** `UnitSpawner` in the tree.
-5. **Tower.** `TowerRig` (`Node3D`) at `(0, 0, 200)`, a placeholder 60 m cylinder,
+5. **Tower.** `TowerRig` (`Node3D`) at `(0, 0, 300)`, a placeholder 60 m cylinder on a 30 m hill (`pad_positions` y = 30; rig, ward and wizard at y = 30),
    and a `Node3D` named `Parapet` at `(0, 60, 0)` running `TowerParapet.gd`.
 6. **Player.** Under `TowerRig`, a `Node3D` at `(0, 62.2, -3.6)` running
    `PlayerController.gd` — leaning on the parapet, not standing back from it, or
@@ -303,7 +305,7 @@ It prints per-spell accuracy and a threshold sweep. Set
 `TacticalMap.world_bounds` is a `Rect2` describing the field's footprint on the
 world **XZ** plane: `position` is the `(x, z)` corner drawn at the map's
 top-left, `size` is `(width, depth)` in metres. `Main.tscn` sets it
-to `(-250, -250, 500, 500)` — the tactical area around both towers at z = ±200,
+to `(-750, -750, 1500, 1500)` — the tactical area around both towers at z = ±300,
 deliberately smaller than the 1 km ground so terrain runs past the horizon.
 
 Change this if you move the fighting, or orders will land in the wrong place.
@@ -312,7 +314,7 @@ against layer 1, so orders follow the sculpted terrain — verified reading −7
 in the river valley and 0.0 m on the tower pad.
 
 > **Scale note (Milestone 1.5).** The terrain is now built in code by
-> `ProceduralTerrain.gd` (1 km square, flat pads under both towers at z = ±200,
+> `ProceduralTerrain.gd` (3 km square at 12 m cells = 63 001 vertices, under the 16-bit index limit; flat pads under both towers at z = ±600,
 > battle floor max slope 0.18). Its knobs are exports on `World/Battlefield`. The
 > two bullets below describe the original Blender terrain, whose constraints
 > the code version keeps at the larger scale.
@@ -348,8 +350,9 @@ squad fights again once it gets where it was sent.
 ward has 2400 health — about a minute for one footman squad. When a ward breaks
 it emits `match_ended` once, and every unit stops and refuses further orders.
 
-**Opening deployment:** three squads a side — Footmen A and B (3 each) 14 m
-apart, Archers (3) between them 5 m back. Squad ids are unique across both
+**Opening deployment:** three squads a side — Footmen A and B (10 each) 20 m
+apart, Archers (8) between them 5 m back (28 a side; squads were 3 until the
+2026-12-17 playtest). Squad ids are unique across both
 teams, so the enemy's flags read 4–6 on the map.
 
 **Attacks are resolved by distance, in code** — never by collision. A blow
@@ -374,7 +377,7 @@ visibly going down.
 | `attack_cooldown` | 1.1 s | 2.1 s | Start of one attack to the start of the next. |
 | `attack_windup` | 0.38 s | 0.55 s | Swing start to damage landing. |
 | `aggro_range` | 60 m | 40 m | How far it looks for a fight of its own. |
-| `move_speed` | 6 m/s | 5 m/s | |
+| `move_speed` | 10 m/s | 8.5 m/s | Raised from 6 / 5 when the field doubled, so a crossing takes ~2 min. |
 
 Two costs are throttled because they scan every other unit: target search runs
 every `retarget_interval` (0.35 s) and separation every `separation_interval`
@@ -400,16 +403,18 @@ when reinforcements have a real source. That source calls `UnitSpawner.spawn()`,
 the same function the buttons call.
 
 To change where the armies muster, edit `friendly_muster` / `enemy_muster` on
-`World/UnitSpawner`. They sit at z = ±150, 50 m in front of each tower. The gap is far beyond
+`World/UnitSpawner`. They sit at z = ±525, 75 m in front of each tower. The gap is far beyond
 `aggro_range`, so the armies do not charge on sight: idle units march on the
 enemy ward and meet in the middle. Measured headless with no player input: first
-contact at ~25 s, the enemy wins at ~3 min 50 s.
+contact at ~25 s, the enemy wins at ~3 min 50 s (both measured on the original 400 m field; the 1.5× field of 2026-12-17 has not been re-measured).
 
 ### Capture towers and teleporting (Milestone 2a)
 
-Three neutral `CaptureTower`s stand between the home towers, point-symmetric
-so neither side is favoured: Centre (0, 0, 0) on the river, West (−150, 0, 70)
-nearer the player, East (150, 0, −70) nearer the enemy. Each also has an entry
+Five neutral `CaptureTower`s, point-symmetric so neither side is favoured: two
+on each side's own half, ~540 m from its home tower, out on the flanks (Home West / Home East at
+(∓420, 0, 260), Enemy West / East at (∓420, 0, −260)); each flank tower's `look_target` is the map centre, so teleporting to one gives a wide side-on view of the field, unlike the head-on view from home, and Centre (0, 0, 0) on
+the river. Each side takes its own towers first, then the armies meet around
+the centre. Each also has an entry
 in `Battlefield.pad_positions`, which flattens the ground under it — at the
 centre that dries a ford through the river channel. The tower builds its own
 placeholder 64 m shaft (sunk 4 m), a `TowerParapet` at 60 m, a 25 m ground ring
@@ -482,9 +487,9 @@ Y = 0.001, and the paper block is flush with the page footprint (±0.160 ×
 | Asset | Replaces | Notes |
 |---|---|---|
 | **Map sheet and right hand** | nothing | Same recipe as the book: paper edges, curl and a hand resting on it, around a 0.30 m square at (0.26, −0.19, −0.46) rotated (−58, −16, 0). Model it in Blender's XZ plane facing −Y, body at Y > 0.001. |
-| **Parapet** | `TowerParapet.gd` | Procedural crenellations stand in now. A real model brings stone courses, wear and a wider ledge for the map to sit on. Floor surface must stay at y = 60 relative to `TowerRig`. |
+| **Parapet** | `TowerParapet.gd` | Procedural crenellations stand in now. A real model brings stone courses, wear and a wider ledge for the map to sit on. Floor surface must stay at y = 60 relative to its `TowerRig` (home rigs sit at y = 30 on a hill). |
 | **Two castles** | — | The silhouettes anchoring the concept art's horizon. |
-| **Soldier** | `SoldierVisual.gd` | ~300 tris, one silhouette per team, colour-swapped by material. **Origin at the feet**, about 1.8 m tall, to match the capsule and the health bar height already in the unit scenes. Needs a weapon bone to swing and a nock point for arrows; see `SoldierVisual`'s header for the three functions the replacement must provide. |
+| **Soldier** | `SoldierVisual.gd` | ~300 tris, one silhouette per team, colour-swapped by material. **Origin at the feet**, about 1.8 m tall, to match the capsule already in the unit scenes. Needs a weapon bone to swing and a nock point for arrows; see `SoldierVisual`'s header for the three functions the replacement must provide. |
 
 PolyHaven is enabled and reachable — 994 HDRIs including 222 tagged
 sunrise-sunset, plus stone and fabric textures.
@@ -571,13 +576,23 @@ Deliberate stubs, not oversights:
   simulated, which is deliberate — see the header of `Arrow.gd`. Roll for a miss
   at the moment of firing when you want one.
 - **The enemy tower is a copy of yours.** Same placeholder shaft and parapet at
-  `(0, 0, −200)`. It needs its own silhouette.
+  `(0, 0, −600)`. It needs its own silhouette.
 - **The enemy wizard only throws Fireball**, every 8 s at the densest friendly
   cluster, and never shields or sends reinforcements. Left alone, its fireballs
   win the opening fight and the enemy breaks your ward in about two minutes
   (measured headless, no player input) — the player is meant to answer them.
-- **The enemy ignores the capture towers.** Its soldiers take the centre one only
-  if their march happens to stop on it, and the enemy wizard never teleports.
+- **A unit you order holds where it ends up.** `command_move_to` / `command_follow_path`
+  take `keep_advancing` (default false); without it the unit stops marching on the
+  ward by itself after arriving, and only fights what comes within aggro_range.
+  The commanders pass true.
+- **Tower play is basic.** A second `EnemyCommander` (team 0, node
+  `FriendlyCommander`) does the same for your squads until you give one an order;
+  after that the squad is yours for good. `EnemyCommander` sends each enemy squad
+  to the nearest tower the enemy does not hold (swords spread out, archers
+  follow swords) and releases them to march on your ward once it holds all five.
+  It does not defend held towers, react to your squads, or garrison, and the
+  enemy wizard never teleports. Headless, unattended: the enemy holds both of
+  its flank towers by ~55 s, the centre and a home-side tower by ~120 s.
 - **The ward bars are screen-space**, not diegetic. Fine until the HUD gets art.
 - **There is no formation or facing discipline.** Two lines that charge each
   other pass straight through and keep chasing. Units also do not collide with

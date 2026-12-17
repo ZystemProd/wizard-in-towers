@@ -49,7 +49,7 @@ enum Role { MELEE, RANGED }
 @export var role: Role = Role.MELEE
 
 @export_group("Movement")
-@export var move_speed: float = 6.0
+@export var move_speed: float = 10.0
 ## Stop this close to an ordered destination, so units do not jitter on arrival.
 @export var arrive_radius: float = 1.2
 ## Head for the next point of a drawn path once this close to the current one.
@@ -139,6 +139,11 @@ var _swing_target: Node3D = null
 ## The enemy ward this unit marches on when it has nothing better to do.
 ## Refreshed on the retarget clock, so it is null on a field with no wards.
 var _ward: TowerWard = null
+## Set by any order that did not ask to keep advancing (the player's map).
+## After such an order the unit stands where it ended up, fighting whatever
+## comes within aggro_range, until the next order, instead of marching on the
+## ward by itself. EnemyCommander's orders keep the default march.
+var _holds_position: bool = false
 var _separation: Vector3 = Vector3.ZERO
 var _dead: bool = false
 ## Set when a ward breaks. A finished match leaves everyone standing.
@@ -231,7 +236,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			_face(_target.global_position, delta)
 			_begin_attack(_target)
-	elif _has_live_ward():
+	elif not _holds_position and _has_live_ward():
 		# Nothing to fight and nowhere to be: go and hit the tower. Reach is
 		# measured to the tower's wall, so archers stand off and swordsmen
 		# stop against the stones.
@@ -293,17 +298,18 @@ func aim_point() -> Vector3:
 
 ## Called by TacticalMap. The one entry point for movement, so swapping in
 ## pathfinding later means changing only this class.
-func command_move_to(target_position: Vector3) -> void:
+func command_move_to(target_position: Vector3, keep_advancing: bool = false) -> void:
 	var single: Array[Vector3] = [target_position]
-	command_follow_path(single)
+	command_follow_path(single, keep_advancing)
 
 
 ## Called by TacticalMap for a drawn path: walk through `points` in order,
 ## world space, ground height already sampled. The last point is the final
 ## destination. Replaces any order already held.
-func command_follow_path(points: Array[Vector3]) -> void:
+func command_follow_path(points: Array[Vector3], keep_advancing: bool = false) -> void:
 	if _dead or _match_over or points.is_empty():
 		return
+	_holds_position = not keep_advancing
 	_path = points.duplicate()
 	_path_index = 0
 	_leg_start = global_position

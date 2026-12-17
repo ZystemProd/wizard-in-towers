@@ -16,6 +16,19 @@ func run() -> void:
 	_check_true("pad under enemy tower is 0", absf(terrain.height_at(0, -200)) < 0.001)
 	_check_true("pad edge is flat too", absf(terrain.height_at(30, 200)) < 0.001)
 
+	# A raised pad: the y of a pad position is its height.
+	terrain.pad_positions = [Vector3(0, 30, 200), Vector3(0, 0, -200)]
+	_check_true("raised pad is at 30 m", absf(terrain.height_at(0, 200) - 30.0) < 0.001)
+	_check_true("raised pad edge is flat", absf(terrain.height_at(30, 200) - 30.0) < 0.001)
+	var steepest := 0.0
+	var r := 40.0
+	while r < 200.0:
+		steepest = maxf(steepest, absf(terrain.height_at(0, 200 - r - 2.0) - terrain.height_at(0, 200 - r)) / 2.0)
+		r += 2.0
+	print("  steepest slope off a 30 m hill %.3f" % steepest)
+	_check_true("hill slope is walkable (< 0.45)", steepest < 0.45)
+	terrain.pad_positions = [Vector3(0, 0, 200), Vector3(0, 0, -200)]
+
 	# Max slope on the battle floor, sampled finer than the mesh.
 	var worst := 0.0
 	var x := -150.0
