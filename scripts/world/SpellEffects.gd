@@ -20,6 +20,15 @@ extends Node3D
 ## player who recasts on cooldown can keep one dome up but never stack two.
 @export var shield_duration: float = 8.0
 
+@export_group("Fireball flight")
+## Where the player's Fireball leaves from. Left empty, the current viewport
+## camera is used, which follows the player when they teleport between towers.
+@export var player_launch_origin: Node3D
+## Offset from the launch origin in its own frame: a little forward and below
+## the eye, so the ball leaves from in front of the wizard's hand rather than
+## from inside the camera.
+@export var player_launch_offset: Vector3 = Vector3(0.4, -0.6, -2.0)
+
 
 func _ready() -> void:
 	GameEvents.spell_cast.connect(_on_spell_cast)
@@ -27,7 +36,9 @@ func _ready() -> void:
 
 
 ## The enemy wizard's spells, mirrored: same flash and same falloff as the
-## player's, but aimed at the player's units. Damage goes through
+## player's, but aimed at the player's units. EnemyWizard emits this when its
+## Fireball lands (its ball is timed to arrive with the telegraph), so this is
+## already the arrival moment and applies at once. Damage goes through
 ## Unit.take_damage, so a Shield dome over the target soaks it.
 func _on_enemy_spell_cast(spell: SpellData, target_position: Vector3) -> void:
 	_spawn_flash(target_position, spell.color, spell.effect_radius)
@@ -41,6 +52,12 @@ func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) 
 				spell.effect_radius, shield_capacity, shield_duration)
 		return
 
+	if spell.id == SpellLibrary.FIREBALL:
+		# Damage waits for the ball to land; see _detonate().
+		FireballProjectile.launch(self, _player_launch_point(target_position),
+				target_position, spell.color, _detonate.bind(spell, Unit.GROUP_ENEMY))
+		return
+
 	_spawn_flash(target_position, spell.color, spell.effect_radius)
 
 	match spell.targeting:
@@ -51,6 +68,26 @@ func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) 
 			_damage_area(target_position, spell.effect_radius, Unit.GROUP_ENEMY)
 		SpellData.Targeting.SELF:
 			pass
+
+
+## A Fireball arriving: the same flash and falloff damage the instant spells
+## use, applied now rather than at the cast. Damage goes through
+## Unit.take_damage, so a Shield raised while the ball was in the air counts.
+func _detonate(at: Vector3, spell: SpellData, group: StringName) -> void:
+	_spawn_flash(at, spell.color, spell.effect_radius)
+	_damage_area(at, spell.effect_radius, group)
+
+
+## The world point the player's Fireball leaves from. Falls back to a point
+## above the target when there is no camera (headless tests), so the ball
+## still flies and lands.
+func _player_launch_point(target: Vector3) -> Vector3:
+	var origin := player_launch_origin
+	if origin == null and is_inside_tree():
+		origin = get_viewport().get_camera_3d()
+	if origin == null:
+		return target + Vector3.UP * 60.0
+	return origin.global_transform * player_launch_offset
 
 
 ## Damages every unit in `group` within radius, scaled by how close to the

@@ -11,6 +11,11 @@ extends Node3D
 ## It only announces. GameEvents.enemy_spell_cast is what SpellEffects turns
 ## into a flash and damage, the same way the player's own casts work, so this
 ## node never touches a unit.
+##
+## The Fireball is also seen in flight: a FireballProjectile leaves the top of
+## this tower so that it lands exactly when the telegraph runs out. The ball is
+## only a visual; the damage still waits for enemy_spell_cast, so the player's
+## window to answer is `telegraph_delay` whatever the flight time.
 
 ## Seconds from one telegraph to the next.
 @export var cast_interval: float = 8.0
@@ -24,6 +29,10 @@ extends Node3D
 ## Turn off to keep the wizard quiet while testing something else.
 @export var active: bool = true
 
+## Height of the wizard's hand above this node, which sits at the foot of the
+## tower rig: the parapet is 60 m up the rig, plus about 2 m to the hand.
+@export var launch_height: float = 62.0
+
 @export_group("Marker")
 @export var marker_colour: Color = Color(0.85, 0.12, 0.08)
 ## Lift above the target point, so the disc is not hidden inside the terrain.
@@ -35,6 +44,10 @@ var _until_cast: float = 0.0
 var _pending_left: float = 0.0
 var _pending_point: Vector3 = Vector3.ZERO
 var _marker: Node3D = null
+## Seconds until the ball leaves the tower. Below zero means already launched
+## or nothing pending.
+var _launch_in: float = -1.0
+var _ball: FireballProjectile = null
 var _match_over: bool = false
 
 
@@ -49,6 +62,10 @@ func _process(delta: float) -> void:
 		return
 
 	if _pending_left > 0.0:
+		if _launch_in >= 0.0:
+			_launch_in -= delta
+			if _launch_in <= 0.0:
+				_launch_ball()
 		_pending_left -= delta
 		if _pending_left <= 0.0:
 			_land()
@@ -70,12 +87,39 @@ func _telegraph() -> void:
 	_pending_point = best_target_point(targets, _spell.effect_radius)
 	_pending_left = telegraph_delay
 	_show_marker(_pending_point, _spell.effect_radius)
+	# Launch late enough that the ball's natural flight ends with the
+	# telegraph. If the flight is longer than the telegraph, it leaves now and
+	# is sped up to fit.
+	var flight := FireballProjectile.flight_time_for(
+			launch_point().distance_to(_pending_point))
+	_launch_in = maxf(telegraph_delay - flight, 0.0)
+	if _launch_in <= 0.0:
+		_launch_ball()
 	GameEvents.enemy_spell_telegraphed.emit(_spell, _pending_point, telegraph_delay)
+
+
+## Where the ball leaves from: the top of this tower.
+func launch_point() -> Vector3:
+	return global_position + Vector3.UP * launch_height
+
+
+func _launch_ball() -> void:
+	_launch_in = -1.0
+	# Flies for exactly what is left of the telegraph, so arrival and
+	# enemy_spell_cast fall on the same frame.
+	_ball = FireballProjectile.launch(self, launch_point(), _pending_point,
+			_spell.color, Callable(), maxf(_pending_left, 0.05))
 
 
 func _land() -> void:
 	_pending_left = 0.0
+	_launch_in = -1.0
 	_clear_marker()
+	# The ball's own clock may be a frame behind or ahead of ours; the damage
+	# is what matters, so end the visual here.
+	if _ball != null and is_instance_valid(_ball):
+		_ball.fizzle()
+	_ball = null
 	GameEvents.enemy_spell_cast.emit(_spell, _pending_point)
 
 
@@ -122,7 +166,11 @@ static func _count_within(positions: Array[Vector3], centre: Vector3, radius: fl
 func _on_match_ended(_winner: int) -> void:
 	_match_over = true
 	_pending_left = 0.0
+	_launch_in = -1.0
 	_clear_marker()
+	if _ball != null and is_instance_valid(_ball):
+		_ball.fizzle()
+	_ball = null
 
 
 ## Placeholder: a flat red disc the size of the blast that pulses until the
