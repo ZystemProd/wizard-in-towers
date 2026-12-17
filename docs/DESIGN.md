@@ -110,6 +110,32 @@ pass. Headless, with no player input, the enemy wins in about two minutes —
 the player's spells are meant to turn that around. **Phase 3, the playtest,
 is next.** Its notes decide Milestone 2.
 
+## Milestone 1.5 — scale up the battlefield (current focus)
+
+From the first playtest (2026-12-17): squads and drawn paths feel good, but the
+field is cramped. The player wants room to manoeuvre and to *see* where the
+enemy army is heading. Agreed numbers:
+
+- **Towers 400 m apart** — friendly `TowerRig` and ward at `(0, 0, 200)`,
+  enemy tower, ward and `EnemyWizard` at `(0, 0, −200)`. Was ±80.
+- **Towers 60 m tall** — parapet floor at y = 60 (was 30); shaft, player and
+  camera raised to match. Camera pitched further down so the field reads like
+  a living map below.
+- **Terrain ~1 km square**, regenerated in Blender (`art`, needs the `blender`
+  MCP server — loaded from the repo's local `.mcp.json` at session start), with
+  flat pads under **both** towers and a walkable battle floor between them.
+- **Map and spawns follow:** `TacticalMap.world_bounds` covers the whole field;
+  musters, `aggro_range` and EnemyWizard targeting re-checked for the new
+  distances.
+- **Readability:** soldiers are specks at 400 m, so each squad gets a numbered,
+  team-coloured **banner floating above it in the 3D world**.
+- **Pacing:** expect ~4–5 minute matches from the longer march; re-measure
+  headless after the change.
+
+Split: `art` (terrain, then tower placeholders), `gameplay` (spawns, wards,
+wizard ranges, 3D squad banners), `interface` (map bounds, camera pitch);
+manager wires `Main.tscn` positions and heights last.
+
 ## Open questions
 
 - Does the enemy wizard also draw runes (visible to the player), or just cast?
