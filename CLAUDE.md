@@ -12,6 +12,39 @@ change makes a line in it wrong, fix the line in the same pass.
 
 ---
 
+## Team: manager + role agents
+
+The main session is the **manager**: it plans, delegates, reviews and merges,
+and is the only one who edits the shared files below. Role agents live in
+`.claude/agents/`:
+
+| Agent | Owns | Never touches |
+|---|---|---|
+| `gameplay` | `scripts/core/`, `Unit.gd`, `Arrow.gd`, `UnitSpawner.gd`, `SpellEffects.gd`, `scenes/units/`, `tests/` | ui, player, assets |
+| `interface` | `scripts/player/`, `scripts/ui/` | core, unit logic, assets |
+| `art` | `assets/`, Blender file, `SoldierVisual.gd`, `TowerParapet.gd`, `HealthBar3D.gd` | gameplay and ui scripts |
+| `qa` | nothing (read-only) — runs import, gesture bench, boot test | everything |
+
+**Shared, manager-only files** (the merge-conflict hotspots): `scenes/Main.tscn`,
+`project.godot`, `scripts/core/GameEvents.gd`, `docs/SETUP.md`. A role agent that
+needs a change there asks for it in its handoff note.
+
+Workflow:
+1. Manager splits a goal along the ownership lines above. Cross-role contracts
+   (a new signal, a new seam function) are agreed first and added to
+   `GameEvents.gd` by the manager before agents start.
+2. Run role agents in separate worktrees (`isolation: "worktree"`), one branch
+   each, so two agents never edit the same `.tscn` or `.gd`.
+3. Each agent finishes with a handoff note in `docs/handoffs/` (template in its
+   README).
+4. Manager runs `qa`, reads the handoffs, merges, then folds anything
+   lasting into `docs/SETUP.md` and deletes the note.
+
+Parallelise only independent lanes. If two roles need the same file, run them
+one after the other.
+
+---
+
 ## Toolchain
 
 The editor binary is at:
