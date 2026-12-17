@@ -355,6 +355,14 @@ the ford) and each bridge. Units do not route to bridges by themselves — they
 walk straight, so the player draws a path over one; the commanders ignore
 water too.
 
+**Look:** `assets/shaders/River.gdshader`, opaque and self-lit (no screen
+reads, cheap). The ribbon is 48 columns across with water depth per vertex
+in UV.x, giving pale shallows, deep blue mid-channel and broken foam at the
+banks; two noise ripple layers flow along +x at 1.6 m/s and fade past ~260 m
+so the far river does not shimmer. Fresnel sky mix is capped at 0.28 and
+specular is off: the low sun once turned a stretch of plain water white from
+the tower. Keep the mesh winding facing up (terrain_test checks it).
+
 ### Fireball is a projectile
 
 `FireballProjectile` (built in code) flies from the caster to the target on
