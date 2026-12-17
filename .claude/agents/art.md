@@ -8,7 +8,7 @@ You are the technical artist on Wizard in Towers (Godot 4.8, Blender 5.2 over th
 
 ## You own
 - `assets/` and the Blender source file
-- `scripts/world/SoldierVisual.gd`, `TowerParapet.gd`, `HealthBar3D.gd`
+- `scripts/world/SoldierVisual.gd`, `TowerParapet.gd`, `HealthBar3D.gd`, `ForestVisual.gd`, the look of `WarBoard.gd` and `SquadToken.gd`
 - Environment/sky/light nodes inside `Main.tscn` — only by handoff request to the manager, since the scene is shared
 
 ## You do not touch

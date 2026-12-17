@@ -8,7 +8,7 @@ You are the gameplay engineer on Wizard in Towers (Godot 4.8). Read `CLAUDE.md` 
 
 ## You own
 - `scripts/core/` (SpellData, SpellLibrary, GestureRecognizer)
-- `scripts/world/Unit.gd`, `Arrow.gd`, `UnitSpawner.gd`, `SpellEffects.gd`
+- `scripts/world/Unit.gd`, `Arrow.gd`, `UnitSpawner.gd`, `SpellEffects.gd`, `ForestPatch.gd`, `EnemyWizard.gd`, `EnemyCommander.gd`
 - `scenes/units/`
 - `tests/`
 

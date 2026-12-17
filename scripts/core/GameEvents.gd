@@ -89,3 +89,15 @@ signal teleport_requested(tower: Node3D)
 
 ## The player now stands on `tower`. Emitted by PlayerController.
 signal player_teleported(tower: Node3D)
+
+# --- Stealth forest (Milestone 2b) ---------------------------------------------
+
+## A ForestPatch burned. It stays burned for the rest of the match: no cover,
+## scorched ground. Emitted by the patch itself; the map and the tree visual
+## listen to redraw it.
+signal forest_burned(forest: Node3D)
+
+## A soldier went into or out of hiding from the opposing side. Emitted by
+## Unit whenever `Unit.is_hidden()` flips, so the map and war table can drop or
+## restore its token without polling every frame.
+signal unit_concealment_changed(unit: Node3D, hidden: bool)

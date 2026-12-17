@@ -205,6 +205,7 @@ speed bump) or the centre heavily (a prize).
   (ripples, depth colour, shore foam) is a later art task.)*
 - **Some units cannot swim**, so **bridges** become natural choke points.
 - **Forests / thick trees hide units** from the opponent — scouting and ambush.
+  *(Rules agreed 2026-12-17: see Milestone 2b.)*
 - **Poison zones** hurt units inside them — risk and reward, especially if a
   tower or resource sits inside one.
 - Readability from the tower matters (pillar 2): each zone must read at a
@@ -318,6 +319,74 @@ player's army, wherever the player stands.
 | 1 (parallel) | `gameplay` | `CaptureTower`: capture rules, owner signal, placeholder shaft + parapet, capture ring and team flag. Headless test. |
 | 1 (parallel) | `interface` | Teleport, home key, cooldown, bounce-home, mana income in `PlayerController`. Tower icons with owner colour, capture progress and "you are here" on the map; double-click to request. "Tower lost" message. |
 | 2 | manager | Pads in `Battlefield.pad_positions`, three towers in `Main.tscn`, `qa`, merge, `SETUP.md`. |
+
+## Milestone 2b — stealth forest (rules agreed 2026-12-17, not built)
+
+Ground that hides an army, and fire as the answer to it (pillar 3). The
+first terrain feature to give a spell a second job: Fireball damages *and*
+reshapes the field, and the field stays changed.
+
+**Rules (agreed with the player):**
+
+- **Hidden means hidden from the opponent.** An enemy soldier inside an
+  unburned forest is not drawn in the 3D view and has no token on the map or
+  the war table. The enemy wizard cannot pick it as a Fireball target.
+  The same rule hides the player's soldiers from the enemy AI. The player still
+  sees their own hidden soldiers, marked as hidden on the map.
+- **What reveals a hidden soldier:**
+  - it **attacks** (a swing or an arrow) — revealed for a few seconds
+    (start at 5 s);
+  - an **enemy soldier comes within ~30 m** — revealed while one stays that
+    close;
+  - its **forest burns** — the cover is gone for good.
+- **Fire burns the forest.** A Fireball whose blast reaches a forest sets that
+  patch on fire. The Fireball deals its normal blast damage, but the burning
+  forest adds **no extra damage**: it only reveals what was hiding.
+- **Burned stays burned** for the rest of the match: scorched bare ground, no
+  cover for either side. Each burn is a real decision, because the burner
+  loses that cover too.
+- **Placement:** a few large patches, **point-symmetric** like the towers,
+  near the flank towers (±420, ±260) and the bridges, where an ambush
+  matters. Exact shapes and sizes are tuned in play; every patch must read as
+  one dark mass from 400 m and on the paper map (pillar 2).
+- **Looks:** simple trees built in code first (cone or ball on a stick,
+  drawn with a MultiMesh), like the other placeholders. Swap in a CC0
+  low-poly tree set (Poly Haven / Poly Pizza through the `blender` MCP
+  server) once the rules play well.
+
+**Open:**
+
+- Does a burn spread across the patch over a few seconds, or take the whole
+  patch at once? Start with the whole patch at once over ~3 s, then reveal.
+- Do units move more slowly in a forest? Not for now: one rule per zone.
+- Is a forest ever a tower's bonus card terrain ("stealthy units")? Later,
+  with cards.
+
+### Contracts (manager adds these before agents start)
+
+- **Signals** in `GameEvents`: `forest_burned(forest: Node3D)` and
+  `unit_concealment_changed(unit: Node3D, hidden: bool)`.
+- **`ForestPatch`** (`gameplay`, `scripts/world/ForestPatch.gd`): a `Node3D`
+  in group `forests` with `radius: float` (a circle to start; a polygon only
+  if playtests ask), `is_burned: bool`, `contains(point: Vector3) -> bool`,
+  `burn()`.
+- **`Unit.is_hidden() -> bool`** and **`Unit.reveal(seconds: float)`**. Every
+  "who can see this soldier" check goes through `is_hidden()`: map tokens,
+  war-table tokens, the 3D visual, EnemyWizard and EnemyCommander targeting.
+- **`ForestVisual`** (`art`, `scripts/world/ForestVisual.gd`): child of a
+  `ForestPatch`, scatters trees inside its radius and swaps to a scorched
+  look on `forest_burned`.
+
+### Work split
+
+| Phase | Who | Task |
+|---|---|---|
+| 0 | manager | Add the two signals to `GameEvents`. Give `ForestVisual.gd` to `art` and `ForestPatch.gd` to `gameplay` in the ownership table in `CLAUDE.md`. *(Done 2026-12-17.)* |
+| 1 (parallel) | `gameplay` | `ForestPatch`, `Unit.is_hidden()` and `reveal()`, the three reveal rules, Fireball burning patches in `SpellEffects`, hiding enemy soldiers' 3D visual, EnemyWizard and EnemyCommander skipping hidden targets. Headless test: a soldier hides, is revealed by an approaching enemy, by attacking, and by a burn. |
+| 1 (parallel) | `art` | `ForestVisual`: MultiMesh placeholder trees, burned look. Check that a patch reads as one dark mass from the tower at 400 m. |
+| 1 (parallel) | `interface` | Forest patches on the map and the war table relief, scorched when burned. No tokens for hidden enemy squads; the player's own hidden squads marked as hidden. |
+| 2 | manager | Place the mirrored patches in `Main.tscn`, run `qa`, merge, update `SETUP.md`. |
+| 3 | you | Play it: is ambush fun, and is burning a forest worth the cover you lose? |
 
 ## Open questions
 
