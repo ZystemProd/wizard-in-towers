@@ -199,7 +199,10 @@ speed bump) or the centre heavily (a prize).
 
 ### Terrain that affects units
 
-- **Rivers / water** slow units that wade through.
+- **Rivers / water** slow units that wade through. *(Built 2026-12-17: the
+  river slows waders to 40%, four bridges and the centre ford cross it. Water
+  stays a rule, not a simulation, like other RTS games; a better water shader
+  (ripples, depth colour, shore foam) is a later art task.)*
 - **Some units cannot swim**, so **bridges** become natural choke points.
 - **Forests / thick trees hide units** from the opponent — scouting and ambush.
 - **Poison zones** hurt units inside them — risk and reward, especially if a

@@ -37,11 +37,12 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/MainBase.gd` | `Node3D` | Dresses a home tower as the main base: foundation, four turrets, team banner. Home towers stand on 30 m hills, so a 60 m shaft puts the player at 90 m, over the 60 m capture towers. |
 | `scripts/world/CaptureTower.gd` | `Node3D` | A neutral mid-field tower: capture rules, owner flag and ring, where the player stands on arrival. |
 | `scripts/world/EnemyWizard.gd` | `Node3D` | The opponent: a telegraphed Fireball at your densest cluster every 8 s. |
+| `scripts/world/FireballProjectile.gd` | `Node3D` | The flying Fireball: arc, glow, smoke trail; calls back on arrival. |
 | `scripts/world/EnemyCommander.gd` | `Node` | Orders enemy squads to the nearest tower the enemy does not hold yet; releases them to attack the ward when none is left. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
-| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport. Each loads `tests/cases/*_case.gd` at runtime. |
+| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport, fireball. Each loads `tests/cases/*_case.gd` at runtime. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -330,10 +331,39 @@ constraints it has to respect are worth knowing:
   amplitude inside a 50 m radius and eased back in by 130 m. Max slope inside the
   play area is 0.41. The river channel is deliberately shallow and wide (5 m deep,
   22 m sigma) for the same reason — units wade across rather than being blocked.
+  *(That was the Blender terrain. The current `ProceduralTerrain` river: 3.4 m
+  deep, 45 m sigma, water at −2.0, so about 65 m of open water and a deepest
+  wade of 1.4 m. See "Water and bridges" in section 7.)*
 
 ---
 
 ## 7. How a battle runs
+
+### Water and bridges
+
+The water is not simulated: a flat see-through ribbon at `water_level` over a
+channel cut into the height field. What it does is one rule in `Unit`: a
+soldier whose feet are below `water_level` is slowed, linearly down to
+`wade_speed_factor` (0.4) at `wade_full_depth` (0.6 m) or deeper. Measured
+headless: a footman wades at 4.0 m/s against 10 on land. Bridges
+(`ProceduralTerrain.bridge_x`, at x = −650, −220, 220, 650 in Main.tscn) are
+deck colliders on the terrain layer at 0.4 m, so a soldier on one is above the
+water and needs no special case; the deck follows the ground over the banks
+and ramps into it, with no step over 0.1 m (units cannot climb steps). The
+centre tower's pad dries a ford at x = 0. The map draws the river (broken at
+the ford) and each bridge. Units do not route to bridges by themselves — they
+walk straight, so the player draws a path over one; the commanders ignore
+water too.
+
+### Fireball is a projectile
+
+`FireballProjectile` (built in code) flies from the caster to the target on
+an arc and the blast lands on arrival. Flight = distance / 300 m/s, clamped to
+1.2–2.5 s; arc peak 8% of distance (3–45 m). The player's ball leaves from the
+current camera, so it is right after a teleport. The enemy's ball is visual
+only: it leaves 62 m above `EnemyWizard` timed to land when the 2 s telegraph
+ends, and damage still comes from `enemy_spell_cast`, so the Shield window is
+unchanged. A Shield raised while a ball is in the air soaks it.
 
 Everything lives in `Unit.gd`. There is no commander, no squad object and no
 behaviour tree: each soldier decides for itself every physics frame. A squad is
@@ -598,7 +628,7 @@ Deliberate stubs, not oversights:
   other pass straight through and keep chasing. Units also do not collide with
   each other at all; a separation force is what keeps them apart.
 - **Movement is a straight line.** No pathfinding, so a hill or a river bend is
-  walked straight through. `Unit.command_move_to()` is the single seam where a
+  walked straight through, and nobody detours to a bridge unless ordered over one. `Unit.command_move_to()` is the single seam where a
   `NavigationAgent3D` goes once you bake a navmesh.
 - **Shield is a simple damage pool.** A dome of `effect_radius` (10 m) soaks
   150 damage for friendly units standing inside it, then collapses; it also

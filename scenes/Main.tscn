@@ -42,7 +42,7 @@ fog_enabled = true
 fog_light_color = Color(0.86, 0.78, 0.66, 1)
 fog_light_energy = 0.9
 fog_sun_scatter = 0.2
-fog_density = 0.00055
+fog_density = 0.00025
 fog_aerial_perspective = 0.12
 fog_sky_affect = 0.0
 
@@ -76,6 +76,7 @@ script = ExtResource("9_terrain")
 size = 3000.0
 cell_size = 12.0
 pad_positions = Array[Vector3]([Vector3(0, 30, 600), Vector3(0, 30, -600), Vector3(0, 0, 0), Vector3(-420, 0, 260), Vector3(420, 0, 260), Vector3(-420, 0, -260), Vector3(420, 0, -260)])
+bridge_x = Array[float]([-650.0, -220.0, 220.0, 650.0])
 battle_floor_half = Vector2(450, 600)
 hill_start = 990.0
 

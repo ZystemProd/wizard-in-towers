@@ -50,6 +50,13 @@ enum Role { MELEE, RANGED }
 
 @export_group("Movement")
 @export var move_speed: float = 10.0
+## Share of move_speed left in water at wade_full_depth or deeper. 0.4 turns a
+## 65 m river into ~16 s of wading for a footman instead of ~7 s on dry land:
+## long enough to fireball a squad caught mid-stream.
+@export_range(0.05, 1.0) var wade_speed_factor: float = 0.4
+## Depth (water surface above the feet) at which the full slow applies. Less
+## than this slows proportionally, so the shallows at the bank ease in.
+@export var wade_full_depth: float = 0.6
 ## Stop this close to an ordered destination, so units do not jitter on arrival.
 @export var arrive_radius: float = 1.2
 ## Head for the next point of a drawn path once this close to the current one.
@@ -144,6 +151,10 @@ var _ward: TowerWard = null
 ## comes within aggro_range, until the next order, instead of marching on the
 ## ward by itself. EnemyCommander's orders keep the default march.
 var _holds_position: bool = false
+## 1 on dry ground, down to wade_speed_factor in deep water. Refreshed on the
+## separation clock, which is often enough for a soldier walking 10 m/s.
+var _speed_factor: float = 1.0
+var _terrain: ProceduralTerrain = null
 var _separation: Vector3 = Vector3.ZERO
 var _dead: bool = false
 ## Set when a ward breaks. A finished match leaves everyone standing.
@@ -252,7 +263,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _apply_velocity(desired: Vector3, delta: float) -> void:
-	var speed_cap := move_speed * 1.25
+	desired *= _speed_factor
+	var speed_cap := move_speed * 1.25 * _speed_factor
 	if desired.length() > speed_cap:
 		desired = desired.normalized() * speed_cap
 
@@ -434,6 +446,24 @@ func _recompute_separation() -> void:
 		# Capped, or a near-zero distance would fling a soldier off the map.
 		_separation += away.normalized() * minf(separation_radius / distance - 1.0, 3.0)
 	_separation *= separation_strength
+	_update_wading()
+
+
+## Slows the unit by how deep its feet are below the water. A soldier on a
+## bridge stands above the water, so bridges need no special case.
+func _update_wading() -> void:
+	if _terrain == null or not is_instance_valid(_terrain):
+		_terrain = ProceduralTerrain.find_in(get_tree())
+		if _terrain == null:
+			_speed_factor = 1.0
+			return
+	var depth := _terrain.water_level - global_position.y
+	_speed_factor = lerpf(1.0, wade_speed_factor, clampf(depth / wade_full_depth, 0.0, 1.0))
+
+
+## True while the unit is slowed by water. For the map and tests.
+func is_wading() -> bool:
+	return _speed_factor < 0.999
 
 
 # -----------------------------------------------------------------------------

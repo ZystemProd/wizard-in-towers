@@ -12,6 +12,8 @@ extends Node3D
 ## pathfinding, and a river shallow and wide enough to wade across.
 
 const TERRAIN_LAYER := 1
+## Group the terrain joins, so units and the map can find the water and bridges.
+const GROUP: StringName = &"terrain"
 
 @export_group("Size")
 ## Side of the square terrain, centred on the origin, in metres.
@@ -47,21 +49,39 @@ const TERRAIN_LAYER := 1
 @export var hill_start: float = 330.0
 
 @export_group("River")
-## Depth of the river bed below the banks, in metres.
-@export var river_depth: float = 5.0
-## Gaussian width of the channel, in metres. Wide keeps the banks gentle.
-@export var river_width: float = 26.0
+## Depth of the river bed below the banks, in metres. With water_level -2 the
+## deepest wade is 1.4 m: chest-high on a 1.8 m soldier, so men stay visible.
+@export var river_depth: float = 3.4
+## Gaussian width of the channel, in metres. 45 gives about 65 m of open water,
+## a band that reads from the home tower 600 m away on the 3 km field.
+@export var river_width: float = 45.0
 ## Sideways swing of the meander, in metres.
-@export var river_meander: float = 30.0
+@export var river_meander: float = 50.0
 ## Water surface height. Slightly below bank level, hidden where land is higher.
-@export var water_level: float = -1.8
+## Unit reads it: a soldier whose feet are below it is wading, and slowed.
+@export var water_level: float = -2.0
+
+@export_group("Bridges")
+## World x of each bridge. A bridge spans the river where it crosses that x,
+## running north-south. The centre tower's pad already dries a ford at x = 0.
+@export var bridge_x: Array[float] = [-150.0, 150.0]
+## Deck width in metres. 12 fits a 10-man squad four abreast.
+@export var bridge_width: float = 12.0
+## Deck height over the water, as a world height. Above the banks the deck
+## follows the ground instead, and it ramps down into the ground at both ends
+## so soldiers (who cannot climb steps) walk on and off it.
+@export var bridge_deck_height: float = 0.4
+@export var bridge_color: Color = Color(0.45, 0.33, 0.21)
 
 @export_group("Colours")
 @export var grass_color: Color = Color(0.36, 0.55, 0.24)
 @export var valley_color: Color = Color(0.20, 0.38, 0.18)
 @export var hilltop_color: Color = Color(0.62, 0.66, 0.40)
 @export var dirt_color: Color = Color(0.52, 0.42, 0.28)
-@export var water_color: Color = Color(0.22, 0.42, 0.55, 0.78)
+## Opaque on purpose: seen from a tower 600 m away, a see-through ribbon took
+## on the colour of the grass under it and the fog in front of it and vanished
+## (playtest 2026-12-17). A saturated, slightly bright blue reads at that range.
+@export var water_color: Color = Color(0.16, 0.42, 0.72)
 
 ## Triangle count of the ground mesh, filled in by the build.
 var triangle_count: int = 0
@@ -76,7 +96,36 @@ var _tint := FastNoiseLite.new()
 
 
 func _ready() -> void:
+	add_to_group(GROUP)
 	build()
+
+
+## The battlefield in this tree, or null. Units and the map use it.
+static func find_in(tree: SceneTree) -> ProceduralTerrain:
+	if tree == null:
+		return null
+	return tree.get_first_node_in_group(GROUP) as ProceduralTerrain
+
+
+## Half the width of open water on each side of river_center(), in metres:
+## where the channel cuts below water_level. Ignores pads and noise.
+func water_half_width() -> float:
+	if river_depth <= absf(water_level) or water_level >= 0.0:
+		return 0.0
+	return river_width * sqrt(log(river_depth / -water_level))
+
+
+## Bridge ends (north, south) in world space, on the ground at each end.
+## For the map, which draws each one as a plank across the river.
+func bridge_ends(bx: float) -> Array[Vector3]:
+	var cz := river_center(bx)
+	var reach := _bridge_reach()
+	return [Vector3(bx, 0.0, cz - reach), Vector3(bx, 0.0, cz + reach)]
+
+
+func _bridge_reach() -> float:
+	# Bank to bank, plus 15 m of ramp on each side.
+	return water_half_width() + 25.0
 
 
 ## Samples the same function the mesh is made from.
@@ -203,6 +252,8 @@ func build() -> void:
 	add_child(body)
 
 	add_child(_build_water())
+	for bx in bridge_x:
+		add_child(_build_bridge(bx))
 	build_ms = Time.get_ticks_msec() - t0
 
 
@@ -262,19 +313,126 @@ func _build_water() -> MeshInstance3D:
 		var a := Vector3(x, water_level, cz - half_width)
 		var b := Vector3(x, water_level, cz + half_width)
 		if s > 0:
-			for v in [prev_a, prev_b, a, prev_b, b, a]:
+			# Same winding as the ground (+x, then +z, clockwise from above).
+			# The reverse order faced down, so the surface was culled from
+			# above and the river was invisible from every tower.
+			for v in [prev_a, a, prev_b, a, b, prev_b]:
 				st.set_normal(Vector3.UP)
 				st.add_vertex(v)
 		prev_a = a
 		prev_b = b
 	var material := StandardMaterial3D.new()
 	material.albedo_color = water_color
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.roughness = 0.15
-	material.metallic = 0.2
+	# Matte enough that the low sun does not turn a stretch of river into a
+	# white mirror (seen in the 2026-12-17 screenshots from the tower).
+	material.roughness = 0.55
+	material.metallic = 0.0
+	# At the grazing angle from the tower the sun's highlight still washed a
+	# stretch white at roughness 0.55, so the water has no highlight at all.
+	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	material.metallic_specular = 0.0
+	# A little self-light, so the band still reads blue through the haze and
+	# in the tower's long shadow.
+	material.emission_enabled = true
+	material.emission = water_color
+	material.emission_energy_multiplier = 0.4
 	var water := MeshInstance3D.new()
 	water.name = "Water"
 	water.mesh = st.commit()
 	water.material_override = material
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return water
+
+
+## A plank deck across the river at x = bx, with a collider units walk on.
+##
+## The deck surface is one height per row along the bridge: flat at
+## bridge_deck_height over the water, the ground's height over the banks, and
+## easing down into the ground over the last 15 m of each end. So it has no
+## step anywhere a soldier walks on it, which matters: units have no step-up.
+func _build_bridge(bx: float) -> Node3D:
+	var cz := river_center(bx)
+	var reach := _bridge_reach()
+	var half_w := bridge_width * 0.5
+	var rows := int(ceil(reach * 2.0 / 2.0)) + 1
+	var across := [bx - half_w, bx, bx + half_w]
+
+	var tops := PackedFloat32Array()
+	tops.resize(rows)
+	for j in rows:
+		var z := cz - reach + reach * 2.0 * j / (rows - 1)
+		var ground := -INF
+		for x in across:
+			ground = maxf(ground, height_at(x, z))
+		var deck := maxf(ground + 0.05, bridge_deck_height)
+		# Sink the very ends 0.15 m into the ground so the edge is buried.
+		var end_ease := smoothstep(reach, reach - 15.0, absf(z - cz))
+		tops[j] = lerpf(ground - 0.15, deck, end_ease)
+
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for j in rows:
+		var z := cz - reach + reach * 2.0 * j / (rows - 1)
+		for x in across:
+			verts.append(Vector3(x, tops[j], z))
+			normals.append(Vector3.UP)
+	var indices := PackedInt32Array()
+	for j in rows - 1:
+		for i in 2:
+			var a := j * 3 + i
+			var b := a + 1
+			var c := a + 3
+			var d := c + 1
+			# Same winding as the ground, so the collider faces up.
+			indices.append_array([a, b, c, b, d, c])
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var deck_mesh := ArrayMesh.new()
+	deck_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = bridge_color
+	wood.roughness = 0.9
+	deck_mesh.surface_set_material(0, wood)
+
+	var bridge := Node3D.new()
+	bridge.name = "Bridge_%d" % int(bx)
+	var deck_instance := MeshInstance3D.new()
+	deck_instance.name = "Deck"
+	deck_instance.mesh = deck_mesh
+	bridge.add_child(deck_instance)
+
+	var body := StaticBody3D.new()
+	body.name = "Collision"
+	body.collision_layer = 1 << (TERRAIN_LAYER - 1)
+	body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	shape.shape = deck_mesh.create_trimesh_shape()
+	body.add_child(shape)
+	bridge.add_child(body)
+
+	# Side beams and posts over the water, so the bridge reads from the tower
+	# as a built thing rather than a brown stripe. Visual only.
+	var span := water_half_width() + 6.0
+	var beam_mesh := BoxMesh.new()
+	beam_mesh.size = Vector3(0.6, 1.4, span * 2.0)
+	beam_mesh.material = wood
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.5, 4.0, 0.5)
+	post_mesh.material = wood
+	for side in [-1.0, 1.0]:
+		var beam := MeshInstance3D.new()
+		beam.mesh = beam_mesh
+		beam.position = Vector3(bx + side * (half_w + 0.3), bridge_deck_height + 0.2, cz)
+		bridge.add_child(beam)
+		var posts := int(span * 2.0 / 12.0)
+		for k in posts + 1:
+			var post := MeshInstance3D.new()
+			post.mesh = post_mesh
+			post.position = Vector3(bx + side * (half_w + 0.3), water_level - 0.6,
+					cz - span + span * 2.0 * k / maxi(posts, 1))
+			bridge.add_child(post)
+	return bridge

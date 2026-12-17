@@ -31,6 +31,9 @@ extends Control
 ## `position` is the (x, z) corner drawn at the TOP-LEFT of the map,
 ## `size` is how many metres wide (x) and deep (z) the field is.
 @export var world_bounds: Rect2 = Rect2(-100.0, -100.0, 200.0, 200.0)
+## Ink for the river, and for the bridges drawn across it.
+@export var water_ink_color: Color = Color(0.25, 0.45, 0.62, 0.55)
+@export var bridge_ink_color: Color = Color(0.40, 0.28, 0.16, 0.95)
 ## Flip the vertical axis, for when the map should read with north at the top
 ## but your battlefield runs the other way.
 @export var flip_north: bool = false
@@ -664,6 +667,7 @@ func _draw() -> void:
 	draw_rect(panel, border_color, false, 2.0)
 
 	_draw_grid()
+	_draw_water()
 	_draw_view_cone()
 	_draw_towers()
 	_draw_units()
@@ -674,6 +678,35 @@ func _draw() -> void:
 	if _press_mode == PressMode.PATH and _drag_start.distance_to(_drag_current) >= box_select_threshold:
 		_draw_ink(_ink + PackedVector2Array([_drag_current]), 1.0)
 	_draw_selection_box()
+
+
+## The river as a blue band, broken where the ground is above the water (the
+## ford at the centre tower), and each bridge as a brown plank across it.
+## Read from the terrain each redraw: 120 samples, cheap next to the units.
+func _draw_water() -> void:
+	var terrain := ProceduralTerrain.find_in(get_tree())
+	if terrain == null:
+		return
+	var width_px := terrain.water_half_width() * 2.0 * pixels_per_metre()
+	if width_px <= 0.0:
+		return
+	var samples := 120
+	var run := PackedVector2Array()
+	for k in samples + 1:
+		var x := world_bounds.position.x + world_bounds.size.x * k / samples
+		var z := terrain.river_center(x)
+		if terrain.height_at(x, z) < terrain.water_level:
+			run.append(world_to_map(Vector3(x, 0.0, z)))
+		else:
+			if run.size() > 1:
+				draw_polyline(run, water_ink_color, width_px, true)
+			run.clear()
+	if run.size() > 1:
+		draw_polyline(run, water_ink_color, width_px, true)
+	var plank_px := maxf(terrain.bridge_width * pixels_per_metre(), 3.0)
+	for bx in terrain.bridge_x:
+		var ends := terrain.bridge_ends(bx)
+		draw_line(world_to_map(ends[0]), world_to_map(ends[1]), bridge_ink_color, plank_px)
 
 
 func _draw_grid() -> void:
