@@ -57,6 +57,10 @@ enum Focus {
 ## the wizard has one free hand's worth of attention, and two cursor surfaces
 ## up at once would leave nowhere obvious for a click to go.
 @export var map_key: Key = KEY_E
+## Put the book down as soon as a spell that needs a target is recognised, so
+## the player goes straight from drawing to aiming with the crosshair. The
+## cursor spot on the page is remembered for the next Q as usual.
+@export var lower_book_on_armed_spell: bool = true
 
 @export_group("Resources")
 @export var max_mana: float = 100.0
@@ -450,6 +454,12 @@ func _on_gesture_recognized(spell: SpellData, _score: float) -> void:
 		_attempt_commit(spell, global_position, self)
 	else:
 		prepare_spell(spell)
+		# The next thing the player wants is to aim, and aiming is mouse look
+		# with the crosshair. Lowering here saves a Q press on every cast.
+		# Self-targeted spells leave the book up: there is nothing to aim, so
+		# the player is likely to draw the next rune straight away.
+		if lower_book_on_armed_spell:
+			set_spellbook_raised(false)
 
 
 ## Arms a spell. The next click in the 3D view will cast it.

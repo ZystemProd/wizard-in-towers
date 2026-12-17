@@ -251,6 +251,10 @@ back there when raised again (`_cursor_memory`); the first time, it starts in
 the middle of the screen. Raising and lowering go through one
 `_switch_surfaces()` pass, so swapping book for map never flicks the mouse
 into capture in between.
+
+Recognising a spell that needs a target lowers the book on its own
+(`lower_book_on_armed_spell` on `Player`, on by default), so drawing flows
+straight into aiming with the crosshair. Self-targeted spells leave it up.
 `_apply_mouse_mode()` is the only place `Input.mouse_mode` is written.
 
 Lowered, it is completely inert. Its collider leaves the physics query, so the
