@@ -1,0 +1,58 @@
+extends Node
+# Headless check of ProceduralTerrain: flat pads, a walkable battle floor, and a
+# collider on layer 1 that matches height_at().
+#
+# Run through tests/terrain_test.gd, which loads this file at runtime.
+
+var _failures := 0
+
+
+func run() -> void:
+	var terrain := ProceduralTerrain.new()
+	get_tree().root.add_child(terrain)
+	print("  built %d triangles in %d ms" % [terrain.triangle_count, terrain.build_ms])
+
+	_check_true("pad under friendly tower is 0", absf(terrain.height_at(0, 200)) < 0.001)
+	_check_true("pad under enemy tower is 0", absf(terrain.height_at(0, -200)) < 0.001)
+	_check_true("pad edge is flat too", absf(terrain.height_at(30, 200)) < 0.001)
+
+	# Max slope on the battle floor, sampled finer than the mesh.
+	var worst := 0.0
+	var x := -150.0
+	while x <= 150.0:
+		var z := -200.0
+		while z <= 200.0:
+			var h := terrain.height_at(x, z)
+			worst = maxf(worst, absf(terrain.height_at(x + 2, z) - h) / 2.0)
+			worst = maxf(worst, absf(terrain.height_at(x, z + 2) - h) / 2.0)
+			z += 4.0
+		x += 4.0
+	print("  max battle-floor slope %.3f" % worst)
+	_check_true("battle floor slope under 0.4", worst < 0.4)
+
+	_check_true("river is below the banks", terrain.height_at(0, terrain.river_center(0)) < -3.0)
+	_check_true("hills close the horizon", terrain.height_at(480, 0) > 20.0)
+
+	# Rays only see the collider once the physics space has stepped.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := terrain.get_world_3d().direct_space_state
+	for p in [Vector2(0, 200), Vector2(0, -200), Vector2(60, 40), Vector2(-120, -90),
+			Vector2(0, terrain.river_center(0)), Vector2(400, 300), Vector2(-250, 10)]:
+		var q := PhysicsRayQueryParameters3D.create(
+				Vector3(p.x, 500, p.y), Vector3(p.x, -500, p.y), 1)
+		var hit := space.intersect_ray(q)
+		var want := terrain.height_at(p.x, p.y)
+		var ok: bool = not hit.is_empty() and absf(hit["position"].y - want) < 0.1
+		_check_true("ray at (%d, %d) hits layer 1 at height_at" % [p.x, p.y], ok)
+
+	print("terrain_test: %s" % ("PASS" if _failures == 0 else "FAIL (%d)" % _failures))
+	get_tree().quit(1 if _failures > 0 else 0)
+
+
+func _check_true(label: String, ok: bool) -> void:
+	if ok:
+		print("  ok   %s" % label)
+	else:
+		print("  FAIL %s" % label)
+		_failures += 1
