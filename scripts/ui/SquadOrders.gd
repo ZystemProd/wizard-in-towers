@@ -84,3 +84,58 @@ static func formation_targets(units: Array, anchor: Vector3, destination: Vector
 		var from := (unit as Node3D).global_position
 		targets[unit] = Vector3(from.x + shift.x, destination.y, from.z + shift.z)
 	return targets
+
+
+## A drawn polyline resampled to one point about every `spacing` metres of
+## ground distance (XZ), so a slow or jittery drag becomes a sparse, even run of
+## waypoints. Keeps the first point; the last point is always the final one, and
+## a final point nearly on top of the previous one replaces it rather than
+## doubling up. Y is interpolated; callers re-sample terrain anyway.
+static func resample_path(points: Array[Vector3], spacing: float) -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	if points.is_empty():
+		return result
+	result.append(points[0])
+	spacing = maxf(spacing, 0.01)
+	var carried := 0.0  # ground distance walked since the last emitted point
+	for i in range(1, points.size()):
+		var from := points[i - 1]
+		var to := points[i]
+		var segment := Vector2(to.x - from.x, to.z - from.z).length()
+		if segment < 0.0001:
+			continue
+		var walked := 0.0
+		while carried + (segment - walked) >= spacing:
+			walked += spacing - carried
+			carried = 0.0
+			result.append(from.lerp(to, walked / segment))
+		carried += segment - walked
+	var last := points[points.size() - 1]
+	var tail := result[result.size() - 1]
+	var gap := Vector2(last.x - tail.x, last.z - tail.z).length()
+	if gap < 0.0001 and result.size() == 1:
+		pass  # a stroke that never moved is a single point
+	elif gap < spacing * 0.25 and result.size() > 1:
+		result[result.size() - 1] = last
+	else:
+		result.append(last)
+	return result
+
+
+## One walking path per unit: `path` translated so that `anchor` sits on its
+## first point, each unit keeping his offset from the anchor on the ground plane.
+## The formation slides along the line. Returns { unit: Array[Vector3] }.
+static func shift_path(units: Array, anchor: Vector3, path: Array[Vector3]) -> Dictionary:
+	var paths := {}
+	if path.is_empty():
+		return paths
+	for unit in units:
+		if not is_instance_valid(unit):
+			continue
+		var from := (unit as Node3D).global_position
+		var offset := Vector3(from.x - anchor.x, 0.0, from.z - anchor.z)
+		var points: Array[Vector3] = []
+		for point in path:
+			points.append(point + offset)
+		paths[unit] = points
+	return paths

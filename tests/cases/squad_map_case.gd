@@ -79,65 +79,103 @@ func run() -> void:
 			-map.marker_pole_height - map.marker_flag_size.y * 0.5)
 	_check("pressing a squad banner picks the squad", map.squad_at(banner).size(), 2)
 
-	# --- Box selection touching one soldier takes the whole squad ------------
-	# Starts more than select_radius from any blip, or it would be an order.
+	# --- Left-drag is always a box, even from a squad ------------------------
 	map.press_at(_m(25, 20))
 	map.drag_to(_m(39.5, 34))
 	map.release_at(_m(39.5, 34), false)
 	_check("box touching one soldier selects whole squad", map.selected.size(), 2)
+
+	var orders := []
+	events.move_order_issued.connect(func(units, dest): orders.append([units, dest]))
+
+	map.clear_selection()
+	map.press_at(_m(-20, 33))
+	_check("left press on squad captures", 1 if map.is_capturing() else 0, 1)
+	map.drag_to(_m(-10, 20))
+	map.release_at(_m(0, 10), false)
+	_check("left-drag from a squad orders nothing", orders.size(), 0)
+	_check("left-drag from a squad box-selects", map.selected.size(), 3)
+	_check("capture released", 1 if map.is_capturing() else 0, 0)
 
 	map.press_at(_m(-60, -60))
 	map.drag_to(_m(-70, -70))
 	map.release_at(_m(-70, -70), false)
 	_check("box on empty paper clears", map.selected.size(), 0)
 
-	# --- Drawn order: unselected squad --------------------------------------
-	var orders := []
-	events.move_order_issued.connect(func(units, dest): orders.append([units, dest]))
+	# --- Right-click: straight move, formation kept --------------------------
+	map.press_path_at(_m(0, 0))
+	map.release_path_at(_m(0, 0))
+	_check("right-click with no selection does nothing", orders.size(), 0)
 
-	map.press_at(_m(-20, 33))
-	_check("press on squad captures", 1 if map.is_capturing() else 0, 1)
-	map.drag_to(_m(-10, 20))
-	map.drag_to(_m(0, 10))
-	map.release_at(_m(10, 0), false)
-	_check("drawn order emits move_order_issued", orders.size(), 1)
-	_check("drawn order moves the dragged squad only", (orders[0][0] as Array).size(), 3)
-	_check_v("drawn order destination is arrow end", orders[0][1], Vector3(10, 0, 0))
-	_check_v("a0 keeps formation", a0.get_destination(), Vector3(8, 0, 0))
-	_check_v("a1 keeps formation", a1.get_destination(), Vector3(10, 0, 3))
-	_check("other squad not ordered", 1 if b0.has_destination() else 0, 0)
-	_check("ordered squad becomes the selection", map.selected.size(), 3)
-
-	# --- Drawn order: selected squad carries the selection with it ----------
-	map.press_at(_m(39, 30))
-	map.release_at(_m(39, 30), true)
-	_check("shift-click adds squad 1", map.selected.size(), 5)
-	map.press_at(_m(41, 30))
-	map.drag_to(_m(50, 50))
-	map.release_at(_m(60, 70), false)
-	_check("dragging a selected squad orders the whole selection",
-			(orders[1][0] as Array).size(), 5)
-	# Anchor is squad 1's centroid (40, 30) -> (60, 70): shift (+20, +40).
-	_check_v("dragged squad lands on arrow end", b0.get_destination(), Vector3(59, 0, 70))
-	_check_v("rest of selection keeps relative position",
-			a0.get_destination(), Vector3(-2, 0, 70))
-
-	# --- Drag starting on empty paper is a box, not an order -----------------
-	var before := orders.size()
-	map.press_at(_m(-80, 80))
-	map.drag_to(_m(-60, 60))
-	map.release_at(_m(-60, 60), false)
-	_check("drag from empty paper issues no order", orders.size(), before)
-
-	# --- Right-click fallback ------------------------------------------------
 	map.select_units([b0, b1] as Array[Node])
-	map._issue_move_order(_m(0, 0))
+	map.press_path_at(_m(0, 0))
+	_check("right press captures", 1 if map.is_capturing() else 0, 1)
+	map.release_path_at(_m(0, 0))
+	_check("right-click emits one order", orders.size(), 1)
 	_check_v("right-click keeps formation", b1.get_destination(), Vector3(1, 0, 0))
+
+	# --- Right-drag: selected squads walk the drawn path ---------------------
+	map.select_units([a0, a1, a2] as Array[Node])
+	map.press_path_at(_m(-20, 30))
+	map.drag_to(_m(-10, 30))
+	map.drag_to(_m(0, 30))
+	map.drag_to(_m(0, 20))
+	map.release_path_at(_m(0, 10))
+	_check("right-drag emits move_order_issued", orders.size(), 2)
+	_check("right-drag orders the selection", (orders[1][0] as Array).size(), 3)
+	_check_v("path destination is the release point", orders[1][1], Vector3(0, 0, 10))
+	_check_v("a0 ends at release point plus offset", a0.get_destination(), Vector3(-2, 0, 10))
+	_check("right-drag does not change selection", map.selected.size(), 3)
+
+	var ink := PackedVector2Array([_m(-20, 30), _m(-10, 30), _m(0, 30), _m(0, 20), _m(0, 10)])
+	var paths: Dictionary = map.build_unit_paths([a0, a1, a2] as Array[Node], ink)
+	var p0: Array[Vector3] = paths[a0]
+	var p1: Array[Vector3] = paths[a1]
+	_check("path is resampled to waypoints", 1 if p0.size() >= 8 and p0.size() <= 12 else 0, 1)
+	_check_v("path starts at press point plus offset", p0[0], Vector3(-22, 0, 30))
+	_check_v("path ends at release point plus offset", p0[p0.size() - 1], Vector3(-2, 0, 10))
+	_check_v("offset preserved on every waypoint (a1)", p1[3] - p0[3], Vector3(2, 0, 3))
+	_check_v("path bends where the ink bends", p0[5], Vector3(-2, 0, 30))
+
+	# --- Right-drag with nothing selected: orders the squad it starts on ------
+	map.clear_selection()
+	map.press_path_at(_m(40, 30))
+	map.drag_to(_m(50, 40))
+	map.release_path_at(_m(60, 50))
+	_check("right-drag from a squad orders it", orders.size(), 3)
+	_check("right-drag from a squad selects it", map.selected.size(), 2)
+	_check_v("squad ends on the release point", b0.get_destination(), Vector3(59, 0, 50))
+
+	# --- Right-drag from bare paper with nothing selected does nothing --------
+	map.clear_selection()
+	map.press_path_at(_m(-80, 80))
+	map.drag_to(_m(-60, 60))
+	map.release_path_at(_m(-60, 60))
+	_check("right-drag from paper, no selection: no order", orders.size(), 3)
+
+	# --- Resampling spacing --------------------------------------------------
+	var line: Array[Vector3] = [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(2, 0, 0),
+			Vector3(2, 0, 0), Vector3(10, 0, 0), Vector3(10, 0, 8)]
+	var sampled := SquadOrders.resample_path(line, 4.0)
+	_check("resample: 18 m at 4 m spacing", sampled.size(), 6)
+	_check_v("resample: first point kept", sampled[0], Vector3(0, 0, 0))
+	_check_v("resample: second point 4 m along", sampled[1], Vector3(4, 0, 0))
+	_check_v("resample: last point kept", sampled[sampled.size() - 1], Vector3(10, 0, 8))
+	var even := true
+	for i in range(1, sampled.size() - 1):
+		if absf(sampled[i].distance_to(sampled[i - 1]) - 4.0) > 0.01 and i != 3:
+			even = false
+	_check("resample: spacing even", 1 if even else 0, 1)
+	_check("resample: single point", SquadOrders.resample_path([Vector3(1, 0, 1)] as Array[Vector3], 4.0).size(), 1)
 
 	# --- Orders are clamped to the battlefield ------------------------------
 	map.select_units([b0, b1] as Array[Node])
 	map.order_units(map.selected, Vector3(40, 0, 30), _m(100, 0))
 	_check_v("formation clamped at map edge", b1.get_destination(), Vector3(100, 0, 0))
+	var edge: Dictionary = map.build_unit_paths([b0, b1] as Array[Node],
+			PackedVector2Array([_m(90, 0), _m(100, 0)]))
+	var pe: Array[Vector3] = edge[b1]
+	_check_v("path waypoints clamped at map edge", pe[pe.size() - 1], Vector3(100, 0, 0))
 
 	# --- Telegraph ------------------------------------------------------------
 	var fireball := SpellData.new()
