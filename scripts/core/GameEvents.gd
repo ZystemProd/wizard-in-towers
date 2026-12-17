@@ -75,3 +75,17 @@ signal ward_changed(team: int, current: float, maximum: float)
 ## A ward broke and the match is over. `winner` is the Unit.Team value of the
 ## side whose ward still stands.
 signal match_ended(winner: int)
+
+# --- Capturable towers and teleporting ----------------------------------------
+# Owners are Unit.Team values, or -1 (CaptureTower.NEUTRAL) for nobody.
+# A `tower` of null means the player's home tower, which cannot be captured.
+
+## A CaptureTower changed hands. Emitted by the tower itself.
+signal tower_owner_changed(tower: Node3D, new_owner: int, previous_owner: int)
+
+## The player asked to teleport (double-click on the map, or the home key).
+## PlayerController decides whether it is allowed; the map only asks.
+signal teleport_requested(tower: Node3D)
+
+## The player now stands on `tower`. Emitted by PlayerController.
+signal player_teleported(tower: Node3D)

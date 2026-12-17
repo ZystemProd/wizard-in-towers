@@ -136,10 +136,177 @@ Split: `art` (terrain, then tower placeholders), `gameplay` (spawns, wards,
 wizard ranges, 3D squad banners), `interface` (map bounds, camera pitch);
 manager wires `Main.tscn` positions and heights last.
 
+## Milestone 2 — sketch: towers to take, ground that matters (idea stage)
+
+From a design talk with the player (2026-12-17). Deliberately loose: core loop
+first, numbers and rules settle once it can be played.
+
+### Capturable towers (teleport points)
+
+- **Neutral towers stand in the middle of the battlefield.** A team captures
+  one by holding the ground around it with its army (capture-the-point).
+- **The holder's wizard can teleport to it**, and casts from there with that
+  tower's view of the field. This is how the wizard moves: from tower to
+  tower, still stationary while on one — pillar 1 is untouched.
+- **If the enemy takes it, it is theirs**: you lose the teleport, they gain it.
+  Taking a tower extends your reach and cuts off theirs — a tug of war.
+- Open: what happens to a wizard standing on a tower when it flips (forced
+  back home? a fight on the parapet?). Is the home tower capturable, or is
+  that still the ward?
+
+### Economy (towers are resource nodes)
+
+- **Each captured tower secures an area that feeds the wizard** — themed as a
+  gold mine, a rare mineral, a gas vent, or a ley-line node.
+- So a tower is both a teleport point and income: holding ground feeds your
+  army, losing it starves you.
+- **Decided (2026-12-17): mana stays the only resource.** Towers add mana
+  income; there is no gold. Every summon competes with every spell for the
+  same pool. Split into two resources later only if playtests find it too
+  tight.
+- Watch **snowballing** (pillar 4): first to grab towers may run away with the
+  match. Possible brakes: towers far from home are harder to hold, income
+  capped, comeback bonus for the side holding fewer.
+
+### Summoning the army: cards
+
+There is no training system yet; this is how the army gets made.
+
+- **Squads are summoned with cards**, each with a mana cost. Spending mana on
+  a card is mana not spent on a spell.
+- **Where cards come from — both (agreed 2026-12-17):**
+  - a small **pre-match loadout**, the army you could field, chosen like a
+    deck; plus
+  - **bonus cards unlocked by the towers you hold**, themed by their terrain
+    (a forest tower might give stealthy units, a river tower swimmers). Lose
+    the tower, lose the card.
+- Summoning must stay quick so it does not pull focus from drawing runes
+  (pillar 1). Open: is a card played by tapping it, or by drawing a short
+  rune? Does the player hold a hand drawn from the loadout, or always see the
+  whole set? Where do the cards sit diegetically — in the book, on the map?
+
+### Terrain that affects units
+
+- **Rivers / water** slow units that wade through.
+- **Some units cannot swim**, so **bridges** become natural choke points.
+- **Forests / thick trees hide units** from the opponent — scouting and ambush.
+- **Poison zones** hurt units inside them — risk and reward, especially if a
+  tower or resource sits inside one.
+- Readability from the tower matters (pillar 2): each zone must read at a
+  glance from 400 m, and on the paper map.
+- Strongest fit with the pitch: **terrain spells can change** — freeze a river
+  into a crossing, burn a forest to reveal what hides in it.
+
+### Further terrain ideas
+
+From a research pass over RTS, tactics, MOBA and wizard games (from
+knowledge of those games, no web sources). The strongest theme: **terrain
+that spells change, and that stays changed** — the battlefield becomes a
+record of the runes cast on it, and terrain effects come in natural counter
+pairs (pillars 1 and 3). Sacrifice does this.
+
+Recommended first:
+
+- **Ice bridge / frozen lake** — *Freeze* makes a crossing over the river,
+  *Fireball* melts it and drowns whoever is on it. Cheap next to the planned
+  river, counter built in, reads white-on-blue from 400 m.
+- **Burnable forest and grass** — fire spreads and leaves bare scorched
+  ground: hide in the forest, or burn it and lose the cover for both sides.
+  *Rain* stops the spread.
+- **High ground** — plateaus give bonus range and damage, one simple rule.
+  *Raise Earth* / *Earthquake* lift or flatten one.
+- **Ley lines / mana wells** — glowing lines whose nodes add mana regen.
+  Ties mid-field control to mana, keeping one resource. Could sit under the
+  capturable towers so the two ideas reinforce each other, a natural fit
+  for the mana-only decision above.
+
+Also worth considering: destructible walls that block arrows; roads (+30%
+speed, orders snap to them); fog valleys (*Gust* / *Mist*); a dam that floods
+the lowlands as a telegraphed comeback event; timed lava vents; contested
+shrines giving a one-shot buff; mud after *Rain*.
+
+Avoid: neutral creep camps as a core feature (farming busywork, pushes toward
+micro, longer matches); fine line-of-sight rules on every ridge (the tower
+already sees everything); many small capture points (keep ~3 large sites).
+Technical caution: terrain spells should switch between pre-built states, not
+deform a live heightmap — new colliders need a physics frame before raycasts
+see them.
+
+## Milestone 2a — capturable towers (in progress)
+
+First slice of the Milestone 2 sketch: neutral towers a squad can take, and a
+wizard who can teleport to the ones their side holds. Cards and terrain
+effects come after. The player asked for sensible defaults; these are them,
+all exported so a playtest can retune them.
+
+**Layout — three neutral towers, point-symmetric so neither side is favoured:**
+
+| Tower | Position | Note |
+|---|---|---|
+| Centre | (0, 0, 0) | On the river. Its flat pad dries a ford through the channel — a natural crossing to fight over. |
+| West | (−150, 0, 70) | The player's near flank (~200 m from home, ~310 m from the enemy). |
+| East | (150, 0, −70) | The enemy's near flank, mirroring West. |
+
+Each is a full 60 m tower like the home towers, so the view from it matches.
+Home towers cannot be captured; they keep their wards.
+
+**Capturing:**
+
+- A **25 m capture circle**, drawn on the ground and on the map.
+- **One team's living soldiers alone in the circle** move the tower toward
+  that team. A lone soldier takes **15 s** to take a neutral tower; each extra
+  soldier adds 50%, capped at double speed, so a full 3-man squad takes
+  7.5 s. Flipping an enemy tower drains it to neutral first: 15 s for a squad.
+- **Both teams in the circle: frozen.** Contested ground never moves.
+- **Nobody in the circle:** progress drifts back to the holder (or to empty
+  if neutral) over ~30 s, so a half-finished capture does not stick.
+- Holding a tower gives **+1.5 mana/s** (base regen is 6/s) — the first,
+  small taste of the mana-only economy.
+
+**Teleporting:**
+
+- **Double-click a tower on the map** that your side holds to teleport
+  there. Your home tower is always a valid target; **H** also returns home.
+  Double-click, not single, so selecting a squad next to a tower never
+  teleports by accident.
+- **4 s cooldown**, a short fade, no mana cost. You arrive at the same spot on
+  the parapet as at home, facing the enemy's home tower.
+- **If the tower you stand on is lost, you are thrown back home at once**,
+  with a "Tower lost" message. Nobody fights on a parapet.
+- A prepared spell is cancelled by a teleport; a half-drawn rune survives.
+
+**Known gaps in this slice:** the enemy side has no plan for towers — its
+soldiers only take the centre tower if their march happens to cross it, and
+the enemy wizard never teleports. The enemy wizard's target is still the
+player's army, wherever the player stands.
+
+### Contracts (manager, in the code before agents start)
+
+- **Signals** in `GameEvents`: `tower_owner_changed(tower, new_owner,
+  previous_owner)`, `teleport_requested(tower)`, `player_teleported(tower)`.
+  Owners are `Unit.Team` values or `CaptureTower.NEUTRAL` (−1). A `tower`
+  argument of `null` means the player's home tower.
+- **`CaptureTower`** (`gameplay`, `scripts/world/CaptureTower.gd`): a
+  `Node3D` in group `capture_towers` with `owner_team: int`,
+  `capture_team: int` (who is filling it, or −1), `capture_amount: float`
+  (0–1 toward `capture_team`), `capture_radius: float`, `display_name:
+  String`, and `stand_transform() -> Transform3D` — the global transform the
+  player node takes on arrival.
+- **`PlayerController`** (`interface`) owns teleporting: it answers
+  `teleport_requested`, emits `player_teleported`, adds tower mana income, and
+  returns home on `tower_owner_changed`. The map only emits the request.
+
+| Phase | Who | Task |
+|---|---|---|
+| 1 (parallel) | `gameplay` | `CaptureTower`: capture rules, owner signal, placeholder shaft + parapet, capture ring and team flag. Headless test. |
+| 1 (parallel) | `interface` | Teleport, home key, cooldown, bounce-home, mana income in `PlayerController`. Tower icons with owner colour, capture progress and "you are here" on the map; double-click to request. "Tower lost" message. |
+| 2 | manager | Pads in `Battlefield.pad_positions`, three towers in `Main.tscn`, `qa`, merge, `SETUP.md`. |
+
 ## Open questions
 
 - Does the enemy wizard also draw runes (visible to the player), or just cast?
-- Reinforcements: summoned by rune, or bought from a menu on the map?
+- Reinforcements: now summoned by cards (Milestone 2 sketch). Still open:
+  how a card is played — by tapping it or by drawing a rune.
 - Lanes or free movement — decide after the first squad playtest.
 
 ## References worth playing
