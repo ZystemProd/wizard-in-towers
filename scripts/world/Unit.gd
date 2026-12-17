@@ -18,6 +18,9 @@ extends CharacterBody3D
 ##   looks for the nearest enemy inside aggro_range, closes, and attacks.
 ##   Attacks are resolved by distance in code, not by collision, so a blow can
 ##   never be lost to a physics tick landing at the wrong moment.
+##   A unit with neither orders nor an enemy in sight marches on the other
+##   side's TowerWard and attacks it from the tower's edge. Once any ward
+##   breaks the match is over and every unit stands where it is.
 
 ## Groups are how the map and the AI find units without holding references.
 ## Every living unit is in GROUP_ALL plus exactly one team group; the dead are
@@ -35,7 +38,8 @@ const LAYER_ENEMY: int = 0b100
 signal died(unit: Unit)
 signal health_changed(current: float, maximum: float)
 ## Fired the instant a swing begins, not when it lands. Hook audio here.
-signal attack_started(target: Unit)
+## `target` is a Unit or a TowerWard.
+signal attack_started(target: Node3D)
 
 enum Team { FRIENDLY, ENEMY }
 ## MELEE closes to sword reach; RANGED stops at bow range and looses an arrow.
@@ -115,11 +119,16 @@ var _separation_left: float = 0.0
 var _cooldown_left: float = 0.0
 ## Seconds until the blow in flight lands. Zero means no swing is in progress.
 var _windup_left: float = 0.0
-## Who the swing already under way is aimed at. Held separately from _target so
-## a blow cannot be redirected to a different man halfway through.
-var _swing_target: Unit = null
+## Who the swing already under way is aimed at: a Unit or a TowerWard. Held
+## separately from _target so a blow cannot be redirected halfway through.
+var _swing_target: Node3D = null
+## The enemy ward this unit marches on when it has nothing better to do.
+## Refreshed on the retarget clock, so it is null on a field with no wards.
+var _ward: TowerWard = null
 var _separation: Vector3 = Vector3.ZERO
 var _dead: bool = false
+## Set when a ward breaks. A finished match leaves everyone standing.
+var _match_over: bool = false
 
 
 func _ready() -> void:
@@ -152,9 +161,23 @@ func _ready() -> void:
 	_retarget_left = randf() * retarget_interval
 	_separation_left = randf() * separation_interval
 
+	GameEvents.match_ended.connect(_on_match_ended)
+	# A unit spawned after the end never heard the signal.
+	if TowerWard.match_is_over(get_tree()):
+		_on_match_ended(-1)
+
 
 func _physics_process(delta: float) -> void:
 	if _dead:
+		return
+
+	if _match_over:
+		# Still fall onto the ground and keep spacing, but take no steps of our own.
+		_separation_left -= delta
+		if _separation_left <= 0.0:
+			_separation_left = separation_interval
+			_recompute_separation()
+		_apply_velocity(_separation, delta)
 		return
 
 	_cooldown_left = maxf(0.0, _cooldown_left - delta)
@@ -193,8 +216,22 @@ func _physics_process(delta: float) -> void:
 		else:
 			_face(_target.global_position, delta)
 			_begin_attack(_target)
+	elif _has_live_ward():
+		# Nothing to fight and nowhere to be: go and hit the tower. Reach is
+		# measured to the tower's wall, so archers stand off and swordsmen
+		# stop against the stones.
+		var to_ward := _flat(_ward.global_position - global_position)
+		if _reach_to(_ward) > attack_range * 0.85:
+			desired = to_ward.normalized() * move_speed
+			_face(global_position + to_ward, delta)
+		else:
+			_face(_ward.global_position, delta)
+			_begin_attack(_ward)
 
-	desired += _separation
+	_apply_velocity(desired + _separation, delta)
+
+
+func _apply_velocity(desired: Vector3, delta: float) -> void:
 	var speed_cap := move_speed * 1.25
 	if desired.length() > speed_cap:
 		desired = desired.normalized() * speed_cap
@@ -242,7 +279,7 @@ func aim_point() -> Vector3:
 ## Called by TacticalMap. The one entry point for movement, so swapping in
 ## pathfinding later means changing only this class.
 func command_move_to(target_position: Vector3) -> void:
-	if _dead:
+	if _dead or _match_over:
 		return
 	_destination = target_position
 	_has_destination = true
@@ -272,7 +309,10 @@ func get_destination() -> Vector3:
 func _acquire_target() -> void:
 	if not auto_engage:
 		_target = null
+		_ward = null
 		return
+	if not _has_live_ward():
+		_ward = TowerWard.target_for(self, team)
 	if _has_live_target() and _ground_distance_to(_target) <= aggro_range:
 		return
 
@@ -292,6 +332,13 @@ func _acquire_target() -> void:
 func _has_live_target() -> bool:
 	if _target == null or not is_instance_valid(_target) or _target.is_dead():
 		_target = null
+		return false
+	return true
+
+
+func _has_live_ward() -> bool:
+	if not Arrow.is_live_target(_ward):
+		_ward = null
 		return false
 	return true
 
@@ -331,16 +378,19 @@ func _recompute_separation() -> void:
 ## _acquire_target has already found the nearest enemy whether the unit is under
 ## orders or not, so this only has to ask whether that one is close enough.
 func _strike_anything_in_reach() -> void:
-	if not _has_live_target():
-		return
-	if _ground_distance_to(_target) <= attack_range:
-		_begin_attack(_target)
+	if _has_live_target():
+		if _ground_distance_to(_target) <= attack_range:
+			_begin_attack(_target)
+	# A squad ordered up to the enemy tower should not stand idle against it.
+	elif _has_live_ward() and _reach_to(_ward) <= attack_range:
+		_begin_attack(_ward)
 
 
-## Starts a swing. The damage is applied later, by _advance_swing, so the blade
-## is where the animation says it is when the blow lands.
-func _begin_attack(at: Unit) -> void:
-	if at == null or at.is_dead():
+## Starts a swing at a Unit or a TowerWard. The damage is applied later, by
+## _advance_swing, so the blade is where the animation says it is when the blow
+## lands.
+func _begin_attack(at: Node3D) -> void:
+	if not Arrow.is_live_target(at):
 		return
 	if _cooldown_left > 0.0 or _windup_left > 0.0:
 		return
@@ -363,16 +413,19 @@ func _advance_swing(delta: float) -> void:
 	_windup_left = 0.0
 	var struck := _swing_target
 	_swing_target = null
-	if struck == null or not is_instance_valid(struck) or struck.is_dead():
+	if not Arrow.is_live_target(struck):
 		return
 
+	# Archers loose a real arrow at wards too, rather than applying damage at
+	# the end of the windup: Arrow already flies at anything with aim_point(),
+	# so the tower visibly gets shot and damage lands when the arrow does.
 	if role == Role.RANGED:
 		Arrow.fire(_projectile_parent(), _launch_point(), struck, attack_damage,
 				arrow_speed, arrow_arc)
 	# A little slack on the reach check: the target has had a whole windup to
 	# take a step, and a blow that visibly connects should not whiff.
-	elif _ground_distance_to(struck) <= attack_range * 1.4:
-		struck.take_damage(attack_damage)
+	elif _reach_to(struck) <= attack_range * 1.4:
+		struck.call(&"take_damage", attack_damage)
 
 
 func _launch_point() -> Vector3:
@@ -463,6 +516,26 @@ func _die() -> void:
 ## though their feet are a metre apart vertically.
 func _ground_distance_to(other: Node3D) -> float:
 	return _flat(other.global_position - global_position).length()
+
+
+## Ground distance to the near edge of what is being attacked: a man's centre,
+## or a tower's wall.
+func _reach_to(other: Node3D) -> float:
+	var distance := _ground_distance_to(other)
+	if other is TowerWard:
+		distance -= (other as TowerWard).radius
+	return maxf(distance, 0.0)
+
+
+## Stops everything for good: no more orders, no more fighting. A swing already
+## in the air is dropped too, so no blow lands after the result is announced.
+func _on_match_ended(_winner: int) -> void:
+	_match_over = true
+	_has_destination = false
+	_target = null
+	_ward = null
+	_swing_target = null
+	_windup_left = 0.0
 
 
 func _flat(v: Vector3) -> Vector3:

@@ -23,6 +23,16 @@ extends Node3D
 
 func _ready() -> void:
 	GameEvents.spell_cast.connect(_on_spell_cast)
+	GameEvents.enemy_spell_cast.connect(_on_enemy_spell_cast)
+
+
+## The enemy wizard's spells, mirrored: same flash and same falloff as the
+## player's, but aimed at the player's units. Damage goes through
+## Unit.take_damage, so a Shield dome over the target soaks it.
+func _on_enemy_spell_cast(spell: SpellData, target_position: Vector3) -> void:
+	_spawn_flash(target_position, spell.color, spell.effect_radius)
+	if spell.targeting == SpellData.Targeting.POINT:
+		_damage_area(target_position, spell.effect_radius, Unit.GROUP_FRIENDLY)
 
 
 func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) -> void:
@@ -38,16 +48,17 @@ func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) 
 			if collider is Unit:
 				(collider as Unit).heal(support_heal)
 		SpellData.Targeting.POINT:
-			_damage_area(target_position, spell.effect_radius)
+			_damage_area(target_position, spell.effect_radius, Unit.GROUP_ENEMY)
 		SpellData.Targeting.SELF:
 			pass
 
 
-## Damages every enemy within radius, scaled by how close to the centre it was.
-func _damage_area(centre: Vector3, radius: float) -> void:
+## Damages every unit in `group` within radius, scaled by how close to the
+## centre it was.
+func _damage_area(centre: Vector3, radius: float, group: StringName) -> void:
 	if radius <= 0.0:
 		return
-	for node in get_tree().get_nodes_in_group(Unit.GROUP_ENEMY):
+	for node in get_tree().get_nodes_in_group(group):
 		var unit := node as Unit
 		if unit == null:
 			continue

@@ -15,9 +15,10 @@ extends Node3D
 ##   an oversight — when you want misses, roll for one at the moment of firing
 ##   and pass the roll in as a fixed aim point rather than a target.
 
-## Who was shot at. Cleared if they die mid-flight, in which case the arrow
-## finishes its arc into the ground and fizzles.
-var target: Unit
+## What was shot at: a Unit or a TowerWard, or anything else with aim_point()
+## and take_damage(). Cleared if it dies or breaks mid-flight, in which case the
+## arrow finishes its arc into the ground and fizzles.
+var target: Node3D
 var damage: float = 10.0
 ## Metres per second along the ground, ignoring the arc.
 var speed: float = 38.0
@@ -36,7 +37,7 @@ var _spent: bool = false
 
 ## Creates an arrow already in flight. `parent` should be a long-lived node:
 ## the arrow outlives the archer's swing and must not be freed with it.
-static func fire(parent: Node, from: Vector3, at: Unit, hit_damage: float,
+static func fire(parent: Node, from: Vector3, at: Node3D, hit_damage: float,
 		flight_speed: float = 38.0, arc_height: float = 1.6) -> Arrow:
 	if parent == null or at == null:
 		return null
@@ -73,7 +74,7 @@ func _process(delta: float) -> void:
 	_elapsed += delta
 	var t := clampf(_elapsed / _flight_time, 0.0, 1.0)
 
-	if is_instance_valid(target) and not target.is_dead():
+	if is_live_target(target):
 		_aim = _aim_point()
 	else:
 		target = null
@@ -99,16 +100,28 @@ func _point_at(t: float) -> Vector3:
 	return flat
 
 
+## Whether `node` can still be hit: a living Unit or an unbroken TowerWard.
+## Shared with Unit so a swing and an arrow agree on what counts as alive.
+static func is_live_target(node: Node3D) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	if node is Unit:
+		return not (node as Unit).is_dead()
+	if node is TowerWard:
+		return not (node as TowerWard).is_broken()
+	return node.has_method(&"take_damage")
+
+
 func _aim_point() -> Vector3:
 	if is_instance_valid(target):
-		return target.aim_point()
+		return target.call(&"aim_point")
 	return _aim
 
 
 func _land() -> void:
 	_spent = true
-	if is_instance_valid(target) and not target.is_dead():
-		target.take_damage(damage)
+	if is_live_target(target):
+		target.call(&"take_damage", damage)
 	queue_free()
 
 
