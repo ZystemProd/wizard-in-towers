@@ -30,6 +30,11 @@ const WOOD_LIGHT := Color(0.52, 0.34, 0.18)
 const STONE := Color(0.62, 0.60, 0.56)
 const FRIENDLY_COLOR := Color(0.25, 0.45, 0.92)
 const ENEMY_COLOR := Color(0.88, 0.25, 0.20)
+## Forest patches on the miniature: dark green so they read against the grass,
+## then near-black once burned.
+const FOREST_GROUND := Color(0.10, 0.27, 0.11)
+const FOREST_TREE := Color(0.06, 0.20, 0.08)
+const FOREST_SCORCHED := Color(0.07, 0.06, 0.05)
 
 ## The battlefield footprint the board shows, on world XZ. Must match
 ## TacticalMap.world_bounds.
@@ -73,6 +78,7 @@ var _built := false
 var _tower_roofs: Dictionary = {}  # tower Node3D -> StandardMaterial3D
 var _wood: StandardMaterial3D
 var _stone_material: StandardMaterial3D
+var _forest_pieces: Dictionary = {}  # ForestPatch Node3D -> Dictionary of materials
 
 
 func _ready() -> void:
@@ -93,6 +99,8 @@ func _ready() -> void:
 	_build_table()
 	_build_collider()
 	GameEvents.tower_owner_changed.connect(_on_tower_owner_changed)
+	if GameEvents.has_signal("forest_burned"):
+		GameEvents.connect("forest_burned", _on_forest_burned)
 	_build_relief_when_ready()
 
 
@@ -283,6 +291,7 @@ func _build_relief_when_ready() -> void:
 	_build_relief(terrain)
 	_build_bridges(terrain)
 	_build_towers(terrain)
+	_build_forests()
 	_built = true
 
 
@@ -548,3 +557,77 @@ func _on_tower_owner_changed(tower: Node3D, new_owner: int, _previous: int) -> v
 	var material := _tower_roofs.get(tower) as StandardMaterial3D
 	if material != null:
 		material.albedo_color = _owner_color(new_owner)
+
+
+# ---------------------------------------------------------------- forests
+
+## One dark-green disc plus a few tiny cone trees per patch in the "forests"
+## group, read duck-typed (radius, is_burned) so this needs no ForestPatch.gd.
+## Patches added after the relief is built are not shown.
+func _build_forests() -> void:
+	for node in get_tree().get_nodes_in_group("forests"):
+		var forest := node as Node3D
+		if forest == null:
+			continue
+		var radius := maxf(float(forest.get("radius")), 1.0)
+		var r := maxf(radius * surface_size.x / world_bounds.size.x, 0.008)
+		var centre := uv_to_local(world_to_uv(forest.global_position))
+		var piece := Node3D.new()
+		piece.name = "ForestPiece"
+		piece.position = centre
+		add_child(piece)
+
+		var disc_material := _flat_material(FOREST_GROUND, 1.0)
+		var disc := MeshInstance3D.new()
+		var dm := CylinderMesh.new()
+		dm.top_radius = r
+		dm.bottom_radius = r * 1.05
+		dm.height = 0.004
+		dm.radial_segments = 20
+		dm.rings = 1
+		disc.mesh = dm
+		disc.material_override = disc_material
+		disc.position.y = 0.0015
+		piece.add_child(disc)
+
+		var tree_material := _flat_material(FOREST_TREE, 1.0)
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = 0.0022
+		cone.height = 0.007
+		cone.radial_segments = 5
+		cone.rings = 1
+		cone.cap_bottom = false
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = cone
+		var count := clampi(int(r * r * 90000.0), 6, 120)
+		mm.instance_count = count
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(forest.global_position)
+		for i in count:
+			var rr := sqrt(rng.randf()) * r * 0.88
+			var a := rng.randf() * TAU
+			var at := Vector3(cos(a) * rr, 0.0055, sin(a) * rr)
+			var sc := rng.randf_range(0.8, 1.25)
+			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc, sc)), at))
+		var trees := MultiMeshInstance3D.new()
+		trees.multimesh = mm
+		trees.material_override = tree_material
+		piece.add_child(trees)
+
+		_forest_pieces[forest] = {"trees": trees, "disc": disc_material}
+		if bool(forest.get("is_burned")):
+			_scorch_forest(forest)
+
+
+func _on_forest_burned(forest: Node) -> void:
+	_scorch_forest(forest)
+
+
+func _scorch_forest(forest: Node) -> void:
+	var piece: Dictionary = _forest_pieces.get(forest, {})
+	if piece.is_empty():
+		return
+	(piece["trees"] as MultiMeshInstance3D).visible = false
+	(piece["disc"] as StandardMaterial3D).albedo_color = FOREST_SCORCHED
