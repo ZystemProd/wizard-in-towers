@@ -19,7 +19,7 @@ enum Focus {
 	NONE,
 	SPELLBOOK,  ## Left panel: drawing a spell.
 	WORLD,      ## Centre: aiming into the 3D battlefield.
-	MAP,        ## Right panel: commanding units.
+	MAP,        ## The war table: commanding units. Only while the table is focused.
 }
 
 @export_group("Scene wiring")
@@ -31,11 +31,8 @@ enum Focus {
 ## The book page in the wizard's left hand. Assign the DiegeticSurface whose
 ## SubViewport holds SpellbookDrawer.
 @export var spellbook_surface: DiegeticSurface
-## The map lying on the parapet stone. Assign the DiegeticSurface whose
-## SubViewport holds TacticalMap.
-@export var map_surface: DiegeticSurface
-## The war table on the parapet, which replaces the hand-held map. Its child
-## SubViewport holds TacticalMap. (Scaffold: wired in Main.tscn, not yet used.)
+## The war table on the parapet. Its child SubViewport holds TacticalMap, which is
+## drawn as a transparent ink overlay on the board; squad tokens stand on it.
 @export var war_board: WarBoard
 ## Optional crosshair Control that follows the mouse while aiming.
 @export var reticle: Control
@@ -51,19 +48,26 @@ enum Focus {
 ## spell ray would otherwise always stop on the book.
 @export_flags_3d_physics var surface_mask: int = 0b10000
 
-@export_group("Book and map")
+@export_group("Book and table")
 ## Raises and lowers the book. Raised, the cursor comes back so you can draw
 ## runes and looking around stops. Lowered, it sits at the bottom of the frame
 ## with only its edge showing and the mouse turns the head again.
 @export var book_key: Key = KEY_Q
-## Raises and lowers the map, the same way. Raising one puts the other away:
-## the wizard has one free hand's worth of attention, and two cursor surfaces
-## up at once would leave nowhere obvious for a click to go.
-@export var map_key: Key = KEY_E
+## Turns the view to the war table and back. At the table the cursor comes back
+## and looking stops, as with the book. The book and the table are exclusive:
+## two cursor surfaces at once would leave nowhere obvious for a click to go.
+@export var table_key: Key = KEY_E
 ## Put the book down as soon as a spell that needs a target is recognised, so
 ## the player goes straight from drawing to aiming with the crosshair. The
 ## cursor spot on the page is remembered for the next Q as usual.
 @export var lower_book_on_armed_spell: bool = true
+
+@export_group("War table")
+## Seconds the view takes to turn to the table, and to turn back.
+@export var table_focus_time: float = 0.35
+## Vertical FOV while leaning over the table; narrower than the walking view so
+## the board fills more of the frame. Restored on leaving.
+@export_range(20.0, 100.0, 1.0) var table_fov_degrees: float = 58.0
 
 @export_group("Resources")
 @export var max_mana: float = 100.0
@@ -129,6 +133,18 @@ var _cursor_released: bool = false
 ## Restored when that surface comes up again.
 var _cursor_memory: Dictionary = {}
 var _rest_rotation_degrees: Vector3 = Vector3.ZERO
+## True while the view is turned to the war table.
+var _table_focused: bool = false
+## The press that began on the board keeps the drag until release.
+var _table_grabbed: bool = false
+var _table_last_position: Vector2 = Vector2.ZERO
+var _table_viewport: SubViewport = null
+var _tokens: WarTableTokens = null
+var _view_tween: Tween = null
+## Head angles from before the table was focused, restored on leaving.
+var _pre_table_yaw: float = 0.0
+var _pre_table_pitch: float = 0.0
+var _rest_fov: float = 70.0
 ## Absolute head angles in degrees, written onto the pivot every change. Kept
 ## here rather than read back from the pivot so yaw can wrap cleanly.
 var _look_yaw: float = 0.0
@@ -144,11 +160,12 @@ func _ready() -> void:
 		_rest_rotation_degrees = camera_pivot.rotation_degrees
 		_look_pitch = _rest_rotation_degrees.x
 		_look_yaw = _rest_rotation_degrees.y
+	if camera != null:
+		_rest_fov = camera.fov
 
 	if spellbook_surface != null:
 		spellbook = spellbook_surface.get_content() as SpellbookDrawer
-	if map_surface != null:
-		tactical_map = map_surface.get_content() as TacticalMap
+	_setup_war_table()
 
 	mana = max_mana
 	GameEvents.mana_changed.emit(mana, max_mana)
@@ -163,8 +180,8 @@ func _ready() -> void:
 	# The spellbook announces recognised gestures; we decide what to do with them.
 	GameEvents.gesture_recognized.connect(_on_gesture_recognized)
 
-	# Both surfaces have run their own _ready (children first), so whether
-	# either starts raised is already settled.
+	# The book has run its own _ready (children first), so whether it starts
+	# raised is already settled.
 	_apply_mouse_mode()
 
 
@@ -189,15 +206,16 @@ func _process(delta: float) -> void:
 ## if you start a stroke on the page and your hand drifts past its edge you are
 ## still drawing, and releasing must not fire a spell at the battlefield.
 func _update_focus() -> void:
-	var surface := _grabbed_surface
-	if surface == null:
-		surface = surface_under_cursor()
-
 	var next := Focus.WORLD
-	if surface != null and surface == spellbook_surface:
-		next = Focus.SPELLBOOK
-	elif surface != null and surface == map_surface:
-		next = Focus.MAP
+	if _table_focused:
+		if _table_grabbed or _board_under_cursor():
+			next = Focus.MAP
+	else:
+		var surface := _grabbed_surface
+		if surface == null:
+			surface = surface_under_cursor()
+		if surface != null and surface == spellbook_surface:
+			next = Focus.SPELLBOOK
 
 	if next != focus:
 		var previous := focus
@@ -245,6 +263,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and is_mouse_looking():
+		# The view is still turning back from the table; a flick now would fight it.
+		if _view_tween != null and _view_tween.is_running():
+			get_viewport().set_input_as_handled()
+			return
 		_apply_mouse_look((event as InputEventMouseMotion).relative)
 		get_viewport().set_input_as_handled()
 		return
@@ -276,8 +298,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 
-		if key.keycode == map_key and map_surface != null:
-			toggle_map()
+		if key.keycode == table_key and war_board != null and camera_pivot != null:
+			toggle_table()
 			get_viewport().set_input_as_handled()
 			return
 
@@ -313,10 +335,22 @@ func surface_under_cursor() -> DiegeticSurface:
 	return hit.get("collider") as DiegeticSurface
 
 
-## Hands a mouse event to the book or the map. Returns true if one took it.
+## True when the cursor is over the board's collider (the table must be focused
+## for that to mean anything).
+func _board_under_cursor() -> bool:
+	if war_board == null:
+		return false
+	var hit := raycast_from_screen(aim_point(), surface_mask)
+	var collider := hit.get("collider") as Node
+	return collider != null and war_board.is_ancestor_of(collider)
+
+
+## Hands a mouse event to the book or the table. Returns true if one took it.
 func _route_surface_input(event: InputEvent) -> bool:
 	if camera == null or is_mouse_looking():
 		return false
+	if _table_focused:
+		return _route_table_input(event)
 
 	var button := event as InputEventMouseButton
 	if button != null:
@@ -345,8 +379,76 @@ func _route_surface_input(event: InputEvent) -> bool:
 	return true
 
 
+## Mouse events on the war table go to TacticalMap exactly as they did on the
+## paper map: ray to board uv, uv to MapViewport pixels, push into the viewport.
+## A press that landed on the board keeps the drag until release, even off its edge.
+func _route_table_input(event: InputEvent) -> bool:
+	if _table_viewport == null:
+		return false
+	var button := event as InputEventMouseButton
+	if button != null:
+		var routable := button.button_index == MOUSE_BUTTON_LEFT \
+				or button.button_index == MOUSE_BUTTON_RIGHT
+		if not routable:
+			return false
+
+	if not _table_grabbed and not _board_under_cursor():
+		return false
+
+	var mouse := get_viewport().get_mouse_position()
+	var uv = war_board.ray_to_uv(camera.project_ray_origin(mouse), camera.project_ray_normal(mouse))
+	if uv == null:
+		return false
+	var at: Vector2 = (uv as Vector2) * Vector2(_table_viewport.size)
+
+	if button != null and button.pressed:
+		_table_grabbed = true
+
+	var converted := event.duplicate()
+	if converted is InputEventMouseButton:
+		(converted as InputEventMouseButton).position = at
+		(converted as InputEventMouseButton).global_position = at
+	elif converted is InputEventMouseMotion:
+		var motion := converted as InputEventMouseMotion
+		motion.relative = at - _table_last_position
+		motion.velocity = Vector2.ZERO
+		motion.position = at
+		motion.global_position = at
+	_table_last_position = at
+	_table_viewport.push_input(converted, true)
+
+	if button != null and not button.pressed:
+		_table_grabbed = false
+	return true
+
+
+## Finds the table's TacticalMap, turns it into an ink overlay, hands its texture
+## to the board and starts the squad tokens. Everything is found under the
+## board, so the scene needs no extra wiring.
+func _setup_war_table() -> void:
+	if war_board == null:
+		return
+	for child in war_board.get_children():
+		var viewport := child as SubViewport
+		if viewport == null:
+			continue
+		for inner in viewport.get_children():
+			if inner is TacticalMap:
+				_table_viewport = viewport
+				tactical_map = inner
+	if tactical_map == null:
+		push_warning("PlayerController: war_board has no SubViewport with a TacticalMap.")
+		return
+	tactical_map.overlay_mode = true
+	war_board.set_overlay_texture(_table_viewport.get_texture())
+	_tokens = WarTableTokens.new()
+	_tokens.name = "WarTableTokens"
+	_tokens.setup(war_board, tactical_map)
+	add_child(_tokens)
+
+
 # -----------------------------------------------------------------------------
-# Spellbook stowing
+# Spellbook stowing and the war table
 # -----------------------------------------------------------------------------
 
 func toggle_spellbook() -> void:
@@ -354,55 +456,125 @@ func toggle_spellbook() -> void:
 		set_spellbook_raised(not spellbook_surface.is_raised())
 
 
-func toggle_map() -> void:
-	if map_surface != null:
-		set_map_raised(not map_surface.is_raised())
+func toggle_table() -> void:
+	if war_board != null:
+		set_table_focused(not _table_focused)
 
 
-## Raising the book puts the map away, and either one being up switches the
-## mouse from turning the head to driving a cursor.
+func is_table_focused() -> bool:
+	return _table_focused
+
+
+## Raising the book leaves the table (the view turns back, see _leave_table),
+## and either one being up switches the mouse from turning the head to driving
+## a cursor.
 func set_spellbook_raised(value: bool) -> void:
-	_switch_surfaces(spellbook_surface if value else null, spellbook_surface)
+	_switch_surfaces(value, false if value else _table_focused)
 
 
-func set_map_raised(value: bool) -> void:
-	_switch_surfaces(map_surface if value else null, map_surface)
+func set_table_focused(value: bool) -> void:
+	if value and (war_board == null or camera_pivot == null or camera == null):
+		return
+	_switch_surfaces(false if value else _book_raised(), value)
 
 
-## Puts every surface but `wanted` down and `wanted` (or none) up, then sets the
+func _book_raised() -> bool:
+	return spellbook_surface != null and spellbook_surface.is_raised()
+
+
+## Puts the book and the table into the wanted state in one pass, then sets the
 ## mouse mode once. Doing it in one pass matters: lowering the book on the way
-## to the map must not flick the mouse into capture for a frame, or the cursor
+## to the table must not flick the mouse into capture for a frame, or the cursor
 ## would jump.
 ##
-## The cursor is remembered per surface. Lowering one stores where the cursor
-## was; raising it again puts the cursor back there, so you pick up on the
-## page or the map exactly where you left off.
-func _switch_surfaces(wanted: DiegeticSurface, touched: DiegeticSurface) -> void:
-	if wanted == null and (touched == null or not touched.is_raised()):
+## The cursor is remembered per surface (the book, the board). Leaving one stores
+## where the cursor was; coming back puts the cursor there, so you pick up on the
+## page or the table exactly where you left off.
+func _switch_surfaces(want_book: bool, want_table: bool) -> void:
+	if want_book and spellbook_surface == null:
+		want_book = false
+	var book_was := _book_raised()
+	var table_was := _table_focused
+	if book_was == want_book and table_was == want_table:
 		return
 	var cursor := get_viewport().get_mouse_position()
-	for surface in [spellbook_surface, map_surface]:
-		if surface != null and surface != wanted and surface.is_raised():
-			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-				_cursor_memory[surface] = cursor
-			_set_surface_raised(surface, false)
-	if spellbook != null and not spellbook_surface.is_raised() and spellbook.is_capturing():
-		# A half-drawn stroke the player can no longer see is not one they
-		# can finish.
-		spellbook.clear()
+	var remember := Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
 
-	var newly_raised := wanted != null and not wanted.is_raised()
-	_set_surface_raised(wanted, true)
+	if book_was and not want_book:
+		if remember:
+			_cursor_memory[spellbook_surface] = cursor
+		_set_surface_raised(spellbook_surface, false)
+		if spellbook != null and spellbook.is_capturing():
+			# A half-drawn stroke the player can no longer see is not one they
+			# can finish.
+			spellbook.clear()
+	if table_was and not want_table:
+		if remember:
+			_cursor_memory[war_board] = cursor
+		_leave_table()
+	if want_table and not table_was:
+		_enter_table()
+	if want_book and not book_was:
+		_set_surface_raised(spellbook_surface, true)
+
 	_apply_mouse_mode()
-	if newly_raised and not _cursor_released:
+	var arrived: Object = null
+	if want_table and not table_was:
+		arrived = war_board
+	elif want_book and not book_was:
+		arrived = spellbook_surface
+	if arrived != null and not _cursor_released:
 		# First time up there is nothing remembered. The middle of the screen
-		# sits between book and map, the same distance from either.
+		# sits between book and table, the same distance from either, and the
+		# table turn leaves the board centred there.
 		#
 		# Viewport.warp_mouse, not Input.warp_mouse: the remembered spot is in
 		# viewport coordinates, and with canvas_items stretch on a maximised
 		# window those are smaller than window pixels. Input.warp_mouse takes
 		# window pixels, so it put the cursor proportionally up and to the left.
-		get_viewport().warp_mouse(_cursor_memory.get(wanted, get_viewport().get_visible_rect().size * 0.5))
+		get_viewport().warp_mouse(_cursor_memory.get(arrived, get_viewport().get_visible_rect().size * 0.5))
+
+
+## Turns the view to the board centre and narrows the FOV a little. The camera's
+## own transform is never touched (the book is its child); only the pivot turns.
+func _enter_table() -> void:
+	_table_focused = true
+	_pre_table_yaw = _look_yaw
+	_pre_table_pitch = _look_pitch
+	var direction := war_board.centre_global() - camera.global_position
+	var parent := camera_pivot.get_parent() as Node3D
+	if parent != null:
+		direction = parent.global_transform.basis.inverse() * direction
+	var euler := Basis.looking_at(direction, Vector3.UP).get_euler()
+	var pitch := clampf(rad_to_deg(euler.x), -max_look_down_degrees, max_look_up_degrees)
+	_tween_view(pitch, rad_to_deg(euler.y), table_fov_degrees)
+
+
+## Back to the view from before the table, in every case. Raising the book from
+## the table does the same: the next thing after drawing a rune is aiming at the
+## battlefield the player was looking at, and a book held over a view of the
+## table's own relief would be a dead end.
+func _leave_table() -> void:
+	_table_focused = false
+	_table_grabbed = false
+	_tween_view(_pre_table_pitch, _pre_table_yaw, _rest_fov)
+
+
+func _tween_view(pitch: float, yaw: float, fov: float) -> void:
+	if _view_tween != null:
+		_view_tween.kill()
+	var from_yaw := _look_yaw
+	var to_yaw := from_yaw + wrapf(yaw - from_yaw, -180.0, 180.0)
+	var from_pitch := _look_pitch
+	var from_fov := camera.fov
+	_view_tween = create_tween()
+	_view_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_view_tween.tween_method(func(t: float) -> void:
+		_look_yaw = wrapf(lerpf(from_yaw, to_yaw, t), -180.0, 180.0)
+		_look_pitch = lerpf(from_pitch, pitch, t)
+		_write_look()
+		camera.fov = lerpf(from_fov, fov, t),
+		0.0, 1.0, maxf(table_focus_time, 0.01))
 
 
 ## Lowering has to tidy up after itself: a surface still holding the mouse grab
@@ -544,13 +716,12 @@ func _regenerate_mana(delta: float) -> void:
 # Mouse mode and head look
 # -----------------------------------------------------------------------------
 
-## True while the book or the map is up: the mouse drives a cursor.
+## True while the book is up or the table is focused: the mouse drives a cursor.
 func is_cursor_mode() -> bool:
-	return (spellbook_surface != null and spellbook_surface.is_raised()) \
-			or (map_surface != null and map_surface.is_raised())
+	return _book_raised() or _table_focused
 
 
-## True while the mouse turns the head: both surfaces down and the cursor not
+## True while the mouse turns the head: book down, table not focused and the cursor not
 ## handed back to the desktop with Escape.
 func is_mouse_looking() -> bool:
 	return camera_pivot != null and not _cursor_released and not is_cursor_mode()
@@ -575,6 +746,10 @@ func _apply_mouse_look(relative: Vector2) -> void:
 	_look_yaw = wrapf(_look_yaw - relative.x * look_sensitivity, -180.0, 180.0)
 	_look_pitch = clampf(_look_pitch - relative.y * look_sensitivity,
 			-max_look_down_degrees, max_look_up_degrees)
+	_write_look()
+
+
+func _write_look() -> void:
 	camera_pivot.rotation_degrees = Vector3(_look_pitch, _look_yaw, _rest_rotation_degrees.z)
 
 
@@ -636,6 +811,9 @@ func _teleport_to(tower: Node3D) -> bool:
 			return false
 		target = tower.call("stand_transform")
 
+	# The board travels with the wizard, so the focused view would be stale.
+	if _table_focused:
+		_switch_surfaces(_book_raised(), false)
 	global_transform = target
 	current_tower = tower
 	clear_prepared_spell()
@@ -655,6 +833,10 @@ func _on_tower_owner_changed(tower: Node3D, new_owner: int, _previous_owner: int
 ## A new tower faces its own way, so the head starts again from the pivot's
 ## authored pose relative to it.
 func _reset_head_look() -> void:
+	if _view_tween != null:
+		_view_tween.kill()
+	if camera != null:
+		camera.fov = _rest_fov
 	_look_pitch = _rest_rotation_degrees.x
 	_look_yaw = _rest_rotation_degrees.y
 	if camera_pivot != null:

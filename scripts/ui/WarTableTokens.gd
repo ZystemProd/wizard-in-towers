@@ -1,0 +1,127 @@
+class_name WarTableTokens
+extends Node
+## Keeps one SquadToken on the war table for every living squad, both teams, and
+## walks it around as the squad moves.
+##
+## It only reads the units (groups, squad_id, health) and the board's public
+## seams (world_to_uv, uv_to_local, get_token_root); it never names TacticalMap
+## beyond reading its `selected` list, so the table can be re-skinned freely.
+##
+## Squads are regrouped a few times a second, because grouping 40-odd soldiers
+## by key every frame buys nothing; the tokens glide toward the regrouped
+## centroids every frame, so the pieces look like they walk by themselves.
+
+## How often squads are regrouped, per second.
+@export_range(1.0, 30.0, 1.0) var regroup_hz: float = 8.0
+## Glide rate, per second. The token closes 1 - e^-rate of the gap each second;
+## 10 settles in about a third of a second, which follows a marching squad
+## without visibly lagging behind it.
+@export var glide_rate: float = 10.0
+## Seconds a token takes to appear and to drop out when its squad is gone.
+@export var pop_time: float = 0.3
+
+var _board: WarBoard
+var _map: TacticalMap
+## { squad_key: Entry dictionary }: token, smoothed uv, target uv, scale, dying.
+var _entries: Dictionary = {}
+var _accumulator: float = 0.0
+## Highest total max_health seen per squad, so strength reads against the squad's
+## full size, not the shrinking survivors (the same trick the map's flag bar uses).
+var _full_strength: Dictionary = {}
+
+
+func setup(board: WarBoard, map: TacticalMap) -> void:
+	_board = board
+	_map = map
+
+
+func _process(delta: float) -> void:
+	if _board == null or not is_instance_valid(_board):
+		return
+	_accumulator -= delta
+	if _accumulator <= 0.0:
+		_accumulator = 1.0 / regroup_hz
+		_regroup()
+	_glide(delta)
+
+
+## Number of tokens currently standing (not counting ones dropping out). For tests.
+func token_count() -> int:
+	var count := 0
+	for key in _entries:
+		if not _entries[key]["dying"]:
+			count += 1
+	return count
+
+
+func token_for(squad_key: String) -> SquadToken:
+	var entry: Dictionary = _entries.get(squad_key, {})
+	return entry.get("token") if not entry.is_empty() else null
+
+
+func _regroup() -> void:
+	var seen := {}
+	for group in [Unit.GROUP_FRIENDLY, Unit.GROUP_ENEMY]:
+		var squads := SquadOrders.group_by_squad(get_tree().get_nodes_in_group(group))
+		for key in squads:
+			var members: Array[Node] = squads[key]
+			# Squadless stragglers are squads of one in SquadOrders; they get no token.
+			if not SquadOrders.has_squad(members[0]):
+				continue
+			seen[key] = true
+			_update_entry(key, members)
+
+	for key in _entries.keys():
+		if not seen.has(key):
+			_entries[key]["dying"] = true
+
+
+func _update_entry(key: String, members: Array[Node]) -> void:
+	var centre := SquadOrders.centroid(members)
+	var uv := _board.world_to_uv(centre)
+	var squad_id := int(members[0].get("squad_id"))
+
+	var now := 0.0
+	var max_now := 0.0
+	for member in members:
+		now += float(member.get("health"))
+		max_now += float(member.get("max_health"))
+	var full := maxf(float(_full_strength.get(key, 0.0)), max_now)
+	_full_strength[key] = full
+
+	var entry: Dictionary = _entries.get(key, {})
+	if entry.is_empty() or entry["dying"]:
+		if entry.is_empty():
+			var fresh := SquadToken.new()
+			fresh.set_team(int(members[0].get("team")))
+			fresh.set_label(str(squad_id + 1))
+			_board.get_token_root().add_child(fresh)
+			entry = {"token": fresh, "uv": uv, "scale": 0.0, "dying": false}
+			_entries[key] = entry
+		entry["dying"] = false
+	entry["target"] = uv
+	var is_friendly := int(members[0].get("team")) == Unit.Team.FRIENDLY
+	var token: SquadToken = entry["token"]
+	token.set_selected(is_friendly and _map != null and _map.selected.has(members[0]))
+	token.set_strength(clampf(now / full, 0.0, 1.0) if full > 0.0 else 1.0)
+
+
+func _glide(delta: float) -> void:
+	var follow := 1.0 - exp(-glide_rate * delta)
+	var step := delta / maxf(pop_time, 0.01)
+	for key in _entries.keys():
+		var entry: Dictionary = _entries[key]
+		var token: SquadToken = entry["token"]
+		if entry["dying"]:
+			entry["scale"] = maxf(0.0, float(entry["scale"]) - step)
+			if entry["scale"] <= 0.0:
+				token.queue_free()
+				_entries.erase(key)
+				_full_strength.erase(key)
+				continue
+		else:
+			entry["scale"] = minf(1.0, float(entry["scale"]) + step)
+			entry["uv"] = (entry["uv"] as Vector2).lerp(entry["target"], follow)
+		token.position = _board.uv_to_local(entry["uv"])
+		var s: float = entry["scale"]
+		token.scale = Vector3.ONE * maxf(s, 0.001)
