@@ -213,11 +213,11 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 | Right click | On the page | Wipe the current stroke. |
 | Left click | Battlefield | Cast the armed spell at that point. |
 | Right click | Battlefield | Cancel the armed spell. |
-| Click | On the map | Select the whole squad of the nearest friendly soldier (or click its flag). |
-| Drag from a squad | On the map | Draw an ink arrow; on release the squad marches there in formation. Dragging a selected squad brings the rest of the selection. |
-| Drag from paper | On the map | Box-select every squad the box touches. |
-| Shift + click/drag | On the map | Add to the selection. |
-| Right click | On the map | Fallback order: move the selection there. |
+| Left click | On the map | Select the whole squad of the nearest friendly soldier (or click its flag). |
+| Left drag | On the map | Box-select every squad the box touches — always, even starting on a squad. |
+| Shift + left click/drag | On the map | Add to the selection. |
+| Right click | On the map | Move the selection straight there, formation kept. |
+| Right drag | On the map | Draw a path; the selection walks along it in formation (`Unit.command_follow_path`, waypoints every ~4 m). With nothing selected, orders the squad under the press. |
 | F | Anywhere | Raise or lower the spellbook. It starts lowered. |
 | Escape | Anywhere | Cancel the armed spell; press again to free the cursor. |
 | Middle mouse (hold) | — | Head-look, if enabled on `Player`. |
