@@ -33,6 +33,15 @@ var _full_strength: Dictionary = {}
 func setup(board: WarBoard, map: TacticalMap) -> void:
 	_board = board
 	_map = map
+	# Regroup at once when someone ducks into or out of cover, so a hidden enemy
+	# squad's token never lingers for a regroup tick.
+	if GameEvents.has_signal("unit_concealment_changed") \
+			and not GameEvents.is_connected("unit_concealment_changed", _on_concealment_changed):
+		GameEvents.connect("unit_concealment_changed", _on_concealment_changed)
+
+
+func _on_concealment_changed(_unit: Node, _hidden: bool) -> void:
+	_accumulator = 0.0
 
 
 func _process(delta: float) -> void:
@@ -65,6 +74,13 @@ func _regroup() -> void:
 		var squads := SquadOrders.group_by_squad(get_tree().get_nodes_in_group(group))
 		for key in squads:
 			var members: Array[Node] = squads[key]
+			# An enemy squad is drawn from its visible soldiers only: all hidden
+			# means no token, and a partly hidden one stands on the visible ones
+			# so the centroid does not point into the trees.
+			if group == Unit.GROUP_ENEMY:
+				members = members.filter(func(u: Node) -> bool: return not TacticalMap._is_concealed(u))
+				if members.is_empty():
+					continue
 			# Squadless stragglers are squads of one in SquadOrders; they get no token.
 			if not SquadOrders.has_squad(members[0]):
 				continue

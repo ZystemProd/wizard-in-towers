@@ -109,6 +109,15 @@ extends Control
 @export var health_good_color: Color = Color(0.35, 0.75, 0.30)
 @export var health_low_color: Color = Color(0.85, 0.22, 0.15)
 
+@export_group("Forests")
+## Forest patch fill on the paper map. Ignored in overlay mode: the war table
+## relief draws forests itself.
+@export var forest_color: Color = Color(0.13, 0.33, 0.15, 0.55)
+## What a burned patch turns into.
+@export var forest_burned_color: Color = Color(0.10, 0.09, 0.09, 0.70)
+## Dashed ring round the player's own squads while they hide in a forest.
+@export var hidden_ring_color: Color = Color(0.55, 0.85, 0.60, 0.95)
+
 @export_group("Towers")
 ## Colour of a tower nobody holds.
 @export var neutral_color: Color = Color(0.50, 0.48, 0.45)
@@ -163,6 +172,11 @@ func _ready() -> void:
 	clip_contents = true
 	GameEvents.enemy_spell_telegraphed.connect(_on_enemy_spell_telegraphed)
 	GameEvents.enemy_spell_cast.connect(_on_enemy_spell_cast)
+	# By name, and guarded: the forest signals belong to GameEvents, which this
+	# script must still run without.
+	for signal_name in ["unit_concealment_changed", "forest_burned"]:
+		if GameEvents.has_signal(signal_name):
+			GameEvents.connect(signal_name, _on_forest_signal)
 	GameEvents.player_teleported.connect(func(tower: Node3D) -> void:
 		_standing_on = tower
 		queue_redraw())
@@ -513,8 +527,62 @@ func _friendly_units() -> Array[Node]:
 	return get_tree().get_nodes_in_group(Unit.GROUP_FRIENDLY)
 
 
+func _on_forest_signal(_a: Variant = null, _b: Variant = null) -> void:
+	queue_redraw()
+
+
+## Enemies the player can see. Soldiers hiding in a forest are dropped here, so
+## no blip, banner or centroid gives them away (a squad's banner then stands at
+## its visible soldiers only). Nothing on the map selects enemies, so this is
+## the single seam.
 func _enemy_units() -> Array[Node]:
-	return get_tree().get_nodes_in_group(Unit.GROUP_ENEMY)
+	var seen: Array[Node] = []
+	for unit in get_tree().get_nodes_in_group(Unit.GROUP_ENEMY):
+		if not _is_concealed(unit):
+			seen.append(unit)
+	return seen
+
+
+## Duck-typed so the map runs without the forest feature.
+static func _is_concealed(unit: Node) -> bool:
+	return unit.has_method("is_hidden") and bool(unit.call("is_hidden"))
+
+
+## Dashed ring round each of the player's squads whose soldiers all hide.
+func _draw_hidden_rings() -> void:
+	var k := _k()
+	var squads := SquadOrders.group_by_squad(_friendly_units())
+	for key in squads:
+		var members: Array[Node] = squads[key]
+		var all_hidden := true
+		for unit in members:
+			if not _is_concealed(unit):
+				all_hidden = false
+				break
+		if not all_hidden:
+			continue
+		var centre := world_to_map(SquadOrders.centroid(members))
+		var radius := 18.0 * k
+		for unit in members:
+			radius = maxf(radius, world_to_map((unit as Node3D).global_position).distance_to(centre) + 10.0 * k)
+		var dashes := 14
+		for i in dashes:
+			var a := TAU * i / dashes
+			draw_arc(centre, radius, a, a + TAU / dashes * 0.5, 6, hidden_ring_color, 2.0 * k, true)
+
+
+## Forest patches as dark green discs, scorched once burned. Read from the
+## `forests` group each redraw; there are few of them.
+func _draw_forests() -> void:
+	for forest in get_tree().get_nodes_in_group("forests"):
+		if not (forest is Node3D):
+			continue
+		var metres := float(forest.get("radius"))
+		if metres <= 0.0:
+			continue
+		var burned := bool(forest.get("is_burned"))
+		draw_circle(world_to_map((forest as Node3D).global_position), metres * pixels_per_metre(),
+				forest_burned_color if burned else forest_color)
 
 
 # -----------------------------------------------------------------------------
@@ -694,9 +762,11 @@ func _draw() -> void:
 
 	_draw_grid()
 	_draw_water()
+	_draw_forests()
 	_draw_view_cone()
 	_draw_towers()
 	_draw_units()
+	_draw_hidden_rings()
 	_draw_squad_markers()
 	_draw_telegraphs()
 	_draw_order_marker()
@@ -711,6 +781,7 @@ func _draw() -> void:
 func _draw_overlay() -> void:
 	_draw_towers()
 	_draw_selection_rings()
+	_draw_hidden_rings()
 	_draw_telegraphs()
 	_draw_order_marker()
 	_draw_ink(_fading_ink, clampf(_fading_ink_life, 0.0, 1.0) * 0.6)
