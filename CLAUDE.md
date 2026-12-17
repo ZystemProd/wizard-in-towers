@@ -1,6 +1,6 @@
 # Wizard in Towers
 
-First-person spellcasting/strategy game in **Godot 4.7.2** (Forward+, Jolt, D3D12).
+First-person spellcasting/strategy game in **Godot 4.7.2** (Forward+, Jolt, Vulkan — switched from D3D12 after a GPU device-removed black screen on 2026-12-17).
 The player is a stationary wizard on a tower: draw runes on a book held in the
 left hand, command units on a map lying on the parapet, cast into the
 battlefield below.

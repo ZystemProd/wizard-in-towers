@@ -67,15 +67,15 @@ Main                                    (Node3D)
 │   │   ├── TowerShaft                  (MeshInstance3D) placeholder cylinder
 │   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 60 of its rig (home rigs sit at y = 30 on a hill)
 │   │   └── Player                      ← PlayerController.gd, at (0, 62.2, −3.6) of its rig, 92.2 m above sea level
-│   │       └── CameraPivot             (Node3D) pitched −20°
-│   │           └── Camera3D            the first-person camera (mouse look turns CameraPivot)
-│   │               ├── SpellbookSurface  ← DiegeticSurface.gd   collision_layer 16
-│   │               │   ├── SpellbookViewport   (SubViewport, 512 × 336)
-│   │               │   │   └── SpellbookPage   ← SpellbookDrawer.gd
-│   │               │   └── BookModel           book_left_hand.glb
-│   │               └── MapSurface        ← DiegeticSurface.gd   collision_layer 16
-│   │                   └── MapViewport         (SubViewport, 512 × 512)
-│   │                       └── MapPaper        ← TacticalMap.gd
+│   │       ├── CameraPivot             (Node3D) pitched −20°
+│   │       │   └── Camera3D            the first-person camera (mouse look turns CameraPivot)
+│   │       │       └── SpellbookSurface  ← DiegeticSurface.gd   collision_layer 16
+│   │       │           ├── SpellbookViewport   (SubViewport, 512 × 336)
+│   │       │           │   └── SpellbookPage   ← SpellbookDrawer.gd
+│   │       │           └── BookModel           book_left_hand.glb
+│   │       └── WarBoard                ← WarBoard.gd, at (1.2, −1.3, 0): the war table to the wizard's right
+│   │           └── MapViewport         (SubViewport, 1024 × 1024, transparent) — the ink overlay
+│   │               └── MapPaper        ← TacticalMap.gd (overlay_mode set on at startup)
 │   ├── Units                           (Node3D)  empty; filled at runtime
 │   ├── Projectiles                     (Node3D)  group "projectile_root"
 │   ├── UnitSpawner                     ← UnitSpawner.gd
@@ -173,12 +173,11 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
    the wall hides the near ranks. Under it `CameraPivot` rotated `−20°` on X, and
    under that a `Camera3D` with *Current* on, *Near* 0.02, *Far* 3000.
 7. **Surfaces.** Under `Camera3D`, add two `Area3D` nodes running
-   `DiegeticSurface.gd`, both `collision_layer = 16`, `collision_mask = 0`:
+   `DiegeticSurface.gd`, `collision_layer = 16`, `collision_mask = 0`:
 
    | | Position | Rotation° | Size.x | SubViewport |
    |---|---|---|---|---|
    | `SpellbookSurface` | (−0.30, −0.02, −0.52) | (−34, 6, −3) | 0.32 | 512 × 336 |
-   | `MapSurface` | (0.26, −0.19, −0.46) | (−58, −16, 0) | 0.30 | 512 × 512 |
 
    The book's −34° pitch is what makes you look *down* onto the open spread
    rather than at it face-on, matching the `BK_001_LH` concept sheet. Its page
@@ -199,8 +198,8 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
    `Ignore`; `DebugPanel` must be `Stop`, or clicks meant for its buttons fall
    through and cast a spell at the battlefield behind it.
 10. **Wire the exports.** On `Player`: Camera, Camera Pivot, Spellbook Surface,
-    Map Surface, Reticle. On `MapPaper`: Camera → the same `Camera3D`
-    (`../../..`), which draws the view cone on the map. On `DebugPanel`:
+    War Board, Reticle. On `MapPaper`: Camera → the same `Camera3D`
+    (`../../../CameraPivot/Camera3D`), which draws the view cone on the map. On `DebugPanel`:
     Spawner → `World/UnitSpawner`.
 
 > Hand-editing `Main.tscn` in a text editor rather than the Godot editor: an
@@ -229,7 +228,7 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 | H | Anywhere | Teleport back to your home tower. |
 | Mouse | Book and map down | Look around: a full 360° turn, pitch clamped by `max_look_up_degrees` / `max_look_down_degrees` on `Player`. Spells aim at the centre crosshair. |
 | Q | Anywhere | Raise or lower the spellbook. Raised, the cursor comes back for drawing and looking stops. Puts the map away. |
-| E | Anywhere | Raise or lower the map, the same way. Puts the book away. |
+| E | Anywhere | Turn to the war table and lean over it (cursor on, look off), or straighten back up to where you were looking. Puts the book away. |
 | Escape | Anywhere | Cancel the armed spell; press again to free the cursor. Click the game to take it back. |
 | F1 | Anywhere | Show or hide the debug spawn panel. |
 | Shift + a spawn button | Debug panel | Spawn five instead of one. |
@@ -239,17 +238,17 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 The book starts lowered: dropped to the bottom-left with only its top edge and
 spine in frame, so you can see the wizard is holding something but the
 battlefield is unobstructed. **Q** raises it to reading height, **Q** again puts
-it away. The map works the same on **E** and also starts lowered.
+it away. **E** does the same job for the war table (below).
 
 Which surface is up decides what the mouse does. With both down the mouse is
 captured and turns the head (`PlayerController.is_mouse_looking()`), and
-`aim_point()` is the centre of the screen. With either up the mouse is a
-confined cursor again, and `aim_point()` is the cursor, so you can still click past the book into the battlefield.
+`aim_point()` is the centre of the screen. With the book up or the
+table focused the mouse is a confined cursor again, and `aim_point()` is the cursor, so you can still click past the book into the battlefield.
 Only one is up at a time: raising one lowers the other.
 Each surface remembers where the cursor was when it was lowered and puts it
 back there when raised again (`_cursor_memory`); the first time, it starts in
 the middle of the screen. Raising and lowering go through one
-`_switch_surfaces()` pass, so swapping book for map never flicks the mouse
+`_switch_surfaces()` pass, so swapping book for table never flicks the mouse
 into capture in between.
 
 Recognising a spell that needs a target lowers the book on its own
@@ -267,8 +266,45 @@ The two poses live on `SpellbookSurface` as `stowed_offset` and
 `stowed_rotation`, both measured **from** the authored pose rather than being
 absolute, so the raised position can be re-tuned without re-deriving the lowered
 one. Lowering never writes to the authored transform, so toggling cannot drift
-it. The mechanism is on `DiegeticSurface` rather than the spellbook; `MapSurface`
-uses the same two properties for its own lowered pose.
+it. The mechanism is on `DiegeticSurface` rather than the spellbook.
+
+### The war table
+
+The hand-held paper map is gone. Orders are given on a **war table** standing
+on the parapet to the wizard's right (`WarBoard`, a child of `Player`, so it
+travels with every teleport): a carved table whose square top is a painted
+relief miniature of the 1.5 km field, built from `ProceduralTerrain`'s own
+height function. River as sunken blue glass, plank bridges, carved tower
+pieces tinted by owner (updated on `tower_owner_changed`), and one
+`SquadToken` pawn per living squad with its number on a banner.
+
+- **Focus (E).** `PlayerController.set_table_focused()` turns the pivot to the
+  board centre over 0.35 s and narrows FOV 70 → 58; leaving restores the
+  previous yaw, pitch and FOV. E again, Q, or a teleport leaves. Q also turns
+  the view back, because after drawing the next thing is aiming at the field.
+  The Camera3D's own transform is never touched (the book hangs off it).
+- **Input.** While focused, a press on the board's layer-16 collider is routed
+  like a DiegeticSurface: `WarBoard.ray_to_uv()` on the flat base plane →
+  `uv × MapViewport.size` → `push_input`. The press keeps the drag until
+  release. Off-board left clicks still cast an armed spell. `Focus.MAP` means
+  "table focused and cursor on the board".
+- **Ink overlay.** `TacticalMap.overlay_mode` draws only ink (selection, paths,
+  rings, tower icons, telegraphs) on a transparent background: no paper, grid,
+  river, blips or flags. `overlay_scale` (2.0) thickens lines and grab radii for
+  the 1024 px viewport. `WarBoard.set_overlay_texture()` lays it on a mesh that
+  hugs the relief 2 mm up, not a Decal, so the glass river cannot hide it.
+- **Tokens.** `scripts/ui/WarTableTokens.gd`, created in code by the
+  controller, regroups squads at 8 Hz and glides each token with exponential
+  smoothing; new squads scale in, dead ones shrink out. Label is
+  `squad_id + 1`; strength is health over full strength.
+- **Relief scale.** The field inside the board is nearly flat (the hill ring
+  lies outside the 1.5 km bounds), so `relief_reference` (10 m) maps to the full
+  `relief_height` (2.5 cm). Tune with `relief_reference` / `relief_exaggeration`.
+  The relief builds a frame or more after `_ready`; `height_at_uv()` is 0 until
+  then.
+- **Seams.** `WarBoard` and `SquadToken` carry a CONTRACT comment: art owns the
+  look, interface calls only those public functions. `WarBoard` uses
+  `GameEvents`, so headless `--script` tests cannot name it.
 
 The runes, drawn along the top of the page (the bottom-left corner is under
 the hand):
