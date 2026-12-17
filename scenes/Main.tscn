@@ -51,7 +51,7 @@ roughness = 0.93
 material = SubResource("Material_stone")
 top_radius = 5.4
 bottom_radius = 6.8
-height = 30.0
+height = 60.0
 radial_segments = 24
 
 [node name="Main" type="Node3D" unique_id=3797195]
@@ -66,24 +66,25 @@ transform = Transform3D(-0.9659258, -0.06698732, 0.2500001, 0, 0.9659258, 0.2588
 light_color = Color(1, 0.91, 0.78, 1)
 light_energy = 1.05
 shadow_enabled = true
+directional_shadow_max_distance = 700.0
 
 [node name="Battlefield" parent="World" unique_id=2112965478 instance=ExtResource("9_terrain")]
 
 [node name="TowerRig" type="Node3D" parent="World" unique_id=1059255933]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 80)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 200)
 
 [node name="TowerShaft" type="MeshInstance3D" parent="World/TowerRig" unique_id=201107551]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 15, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
 mesh = SubResource("Mesh_tower")
 
 [node name="Parapet" type="Node3D" parent="World/TowerRig" unique_id=1073067961]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 60, 0)
 script = ExtResource("7_parapet")
 wall_height = 0.85
 stone_color = Color(0.6, 0.55, 0.47, 1)
 
 [node name="Player" type="Node3D" parent="World/TowerRig" unique_id=1924961255 node_paths=PackedStringArray("camera", "camera_pivot", "spellbook_surface", "map_surface", "reticle")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 32.2, -3.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 62.2, -3.6)
 script = ExtResource("1_player")
 camera = NodePath("CameraPivot/Camera3D")
 camera_pivot = NodePath("CameraPivot")
@@ -92,7 +93,7 @@ map_surface = NodePath("CameraPivot/Camera3D/MapSurface")
 reticle = NodePath("../../../UI/HUD/Reticle")
 
 [node name="CameraPivot" type="Node3D" parent="World/TowerRig/Player" unique_id=1173170610]
-transform = Transform3D(1, 0, 0, 0, 0.9135454, 0.40673664, 0, -0.40673664, 0.9135454, 0, 0, 0)
+rotation_degrees = Vector3(-20, 0, 0)
 
 [node name="Camera3D" type="Camera3D" parent="World/TowerRig/Player/CameraPivot" unique_id=668321514]
 current = true
@@ -145,6 +146,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("3_map")
+world_bounds = Rect2(-250, -250, 500, 500)
 camera = NodePath("../../..")
 
 [node name="Units" type="Node3D" parent="World" unique_id=1552387798]
@@ -156,35 +158,37 @@ script = ExtResource("12_spawner")
 footman_scene = ExtResource("10_footman")
 archer_scene = ExtResource("11_archer")
 units_root = NodePath("../Units")
+friendly_muster = Vector3(0, 0, 150)
+enemy_muster = Vector3(0, 0, -150)
 
 [node name="SpellEffects" type="Node3D" parent="World" unique_id=391730597]
 script = ExtResource("5_fx")
 
 [node name="EnemyTowerRig" type="Node3D" parent="World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -80)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -200)
 
 [node name="TowerShaft" type="MeshInstance3D" parent="World/EnemyTowerRig"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 15, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
 mesh = SubResource("Mesh_tower")
 
 [node name="Parapet" type="Node3D" parent="World/EnemyTowerRig"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 60, 0)
 script = ExtResource("7_parapet")
 wall_height = 0.85
 stone_color = Color(0.6, 0.55, 0.47, 1)
 
 [node name="FriendlyWard" type="Node3D" parent="World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 80)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 200)
 script = ExtResource("14_ward")
 team = 0
 
 [node name="EnemyWard" type="Node3D" parent="World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -80)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -200)
 script = ExtResource("14_ward")
 team = 1
 
 [node name="EnemyWizard" type="Node3D" parent="World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -80)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -200)
 script = ExtResource("15_wizard")
 
 [node name="UI" type="CanvasLayer" parent="." unique_id=1264063133]
