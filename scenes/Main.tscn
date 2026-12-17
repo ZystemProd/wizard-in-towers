@@ -18,6 +18,7 @@
 [ext_resource type="Script" path="res://scripts/world/EnemyCommander.gd" id="20_commander"]
 [ext_resource type="Script" path="res://scripts/ui/MatchHud.gd" id="16_hud"]
 [ext_resource type="Script" uid="uid://duvanq34wfm0l" path="res://scripts/world/CaptureTower.gd" id="18_capture"]
+[ext_resource type="Script" path="res://scripts/world/WarBoard.gd" id="21_warboard"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
 sky_top_color = Color(0.29, 0.42, 0.58, 1)
@@ -95,13 +96,13 @@ script = ExtResource("7_parapet")
 wall_height = 0.85
 stone_color = Color(0.6, 0.55, 0.47, 1)
 
-[node name="Player" type="Node3D" parent="World/TowerRig" unique_id=1924961255 node_paths=PackedStringArray("camera", "camera_pivot", "spellbook_surface", "map_surface", "reticle")]
+[node name="Player" type="Node3D" parent="World/TowerRig" unique_id=1924961255 node_paths=PackedStringArray("camera", "camera_pivot", "spellbook_surface", "war_board", "reticle")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 62.2, -3.6)
 script = ExtResource("1_player")
 camera = NodePath("CameraPivot/Camera3D")
 camera_pivot = NodePath("CameraPivot")
 spellbook_surface = NodePath("CameraPivot/Camera3D/SpellbookSurface")
-map_surface = NodePath("CameraPivot/Camera3D/MapSurface")
+war_board = NodePath("WarBoard")
 reticle = NodePath("../../../UI/HUD/Reticle")
 
 [node name="CameraPivot" type="Node3D" parent="World/TowerRig/Player" unique_id=1173170610]
@@ -139,21 +140,16 @@ rune_preview_height = 48.0
 
 [node name="BookModel" parent="World/TowerRig/Player/CameraPivot/Camera3D/SpellbookSurface" unique_id=1560599477 instance=ExtResource("8_bookmodel")]
 
-[node name="MapSurface" type="Area3D" parent="World/TowerRig/Player/CameraPivot/Camera3D" unique_id=276761277 node_paths=PackedStringArray("viewport")]
-transform = Transform3D(0.9612617, 0.23375374, -0.14606555, 0, 0.52991927, 0.8480481, 0.27563736, -0.81519616, 0.50939107, 0.26, -0.19, -0.46)
-collision_layer = 16
-collision_mask = 0
-script = ExtResource("6_surface")
-size = Vector2(0.3, 0.3)
-viewport = NodePath("MapViewport")
-stowed_offset = Vector3(0.04, -0.34, 0)
-stowed_rotation = Vector3(-16, 0, -4)
-start_stowed = true
+[node name="WarBoard" type="Node3D" parent="World/TowerRig/Player" unique_id=1840022517]
+position = Vector3(1.2, -1.3, 0)
+script = ExtResource("21_warboard")
 
-[node name="MapViewport" type="SubViewport" parent="World/TowerRig/Player/CameraPivot/Camera3D/MapSurface" unique_id=243742502]
+[node name="MapViewport" type="SubViewport" parent="World/TowerRig/Player/WarBoard" unique_id=243742502]
+transparent_bg = true
+size = Vector2i(1024, 1024)
 render_target_update_mode = 4
 
-[node name="MapPaper" type="Control" parent="World/TowerRig/Player/CameraPivot/Camera3D/MapSurface/MapViewport" unique_id=488259167 node_paths=PackedStringArray("camera")]
+[node name="MapPaper" type="Control" parent="World/TowerRig/Player/WarBoard/MapViewport" unique_id=488259167 node_paths=PackedStringArray("camera")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -162,7 +158,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("3_map")
 world_bounds = Rect2(-750, -750, 1500, 1500)
-camera = NodePath("../../..")
+camera = NodePath("../../../CameraPivot/Camera3D")
 
 [node name="Units" type="Node3D" parent="World" unique_id=1552387798]
 

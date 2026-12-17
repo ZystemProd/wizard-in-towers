@@ -34,6 +34,9 @@ enum Focus {
 ## The map lying on the parapet stone. Assign the DiegeticSurface whose
 ## SubViewport holds TacticalMap.
 @export var map_surface: DiegeticSurface
+## The war table on the parapet, which replaces the hand-held map. Its child
+## SubViewport holds TacticalMap. (Scaffold: wired in Main.tscn, not yet used.)
+@export var war_board: WarBoard
 ## Optional crosshair Control that follows the mouse while aiming.
 @export var reticle: Control
 
