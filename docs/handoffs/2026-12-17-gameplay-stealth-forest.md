@@ -14,9 +14,8 @@ Status: done
 
 ## Needs from manager (shared files)
 - Main.tscn: ForestPatch nodes (script only, plus art's ForestVisual child), point-symmetric, e.g. at (±420, 0, ±260)-ish near flank towers and bridges. Tested with radius 20; nothing depends on size, start ~40-60 m. Keep patches clear of tower capture circles unless hidden capture is wanted (hidden units still count for CaptureTower).
-- SETUP.md §7: add the concealment rules and the three exports above.
+- SETUP.md §7: add the concealment rules and exports.
 
 ## Heads-up
 - interface: listen to unit_concealment_changed / forest_burned; filter map and war-table tokens with `Unit.is_hidden()` for ENEMY units. Hidden enemies keep their collider, so the reticle/ray can still hit them: decide whether to ignore them there.
-- EnemyCommander needed no change: it only reads its own team's squads and towers, never enemy soldiers.
-- With reveal_distance 30 inside every aggro_range, melee and archers (25.5 m stand-off) always reveal what they fight; the attack reveal matters for ward attacks and after the attacker's foe leaves.
+- EnemyCommander needed no change (reads only its own squads and towers). Reveal 30 m is inside every aggro_range and archer stand-off (25.5 m), so the attack reveal mostly matters for ward attacks.
