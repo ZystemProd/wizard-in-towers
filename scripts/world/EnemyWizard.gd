@@ -81,7 +81,10 @@ func _process(delta: float) -> void:
 func _telegraph() -> void:
 	if _pending_left > 0.0:
 		return
-	var targets := get_tree().get_nodes_in_group(Unit.GROUP_FRIENDLY)
+	# Soldiers hidden in a forest cannot be seen from the far tower. If every
+	# one is hidden the wizard holds this cast and looks again next interval.
+	var targets := get_tree().get_nodes_in_group(Unit.GROUP_FRIENDLY).filter(
+			func(node: Node) -> bool: return node is Unit and not (node as Unit).is_hidden())
 	if targets.is_empty():
 		return
 	_pending_point = best_target_point(targets, _spell.effect_radius)
@@ -124,6 +127,7 @@ func _land() -> void:
 
 
 ## The point inside `units` where a blast of `radius` covers the most of them.
+## Hidden soldiers are not counted: the wizard cannot aim at what it cannot see.
 ##
 ## Candidates are each unit's own position and the centre of the units around
 ## it, which finds the middle of a cluster without a search grid. Distance is
@@ -133,7 +137,7 @@ static func best_target_point(units: Array, radius: float) -> Vector3:
 	var positions: Array[Vector3] = []
 	for node in units:
 		var unit := node as Unit
-		if unit != null and not unit.is_dead():
+		if unit != null and not unit.is_dead() and not unit.is_hidden():
 			positions.append(unit.global_position)
 	if positions.is_empty():
 		return Vector3.ZERO
