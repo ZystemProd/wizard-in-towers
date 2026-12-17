@@ -52,6 +52,12 @@ enum Role { MELEE, RANGED }
 @export var move_speed: float = 6.0
 ## Stop this close to an ordered destination, so units do not jitter on arrival.
 @export var arrive_radius: float = 1.2
+## Head for the next point of a drawn path once this close to the current one.
+## Looser than arrive_radius so a soldier flows through waypoints instead of
+## braking at each. 1.5 m keeps the worst corner cut, a right angle, to about
+## a metre off the drawn line (inside separation_radius, so it does not read as
+## leaving the path) while being a quarter-second of running at move_speed.
+@export var path_pass_radius: float = 1.5
 ## How hard neighbours push each other apart, in metres per second. Units do
 ## not collide with one another (their masks only see terrain), so without this
 ## an entire company converges into one man.
@@ -111,6 +117,14 @@ var selected: bool = false:
 
 var _destination: Vector3 = Vector3.ZERO
 var _has_destination: bool = false
+## The ordered route, world space. A plain move order is a one-point path, so
+## there is one way of walking. _destination is always its last point.
+var _path: Array[Vector3] = []
+## Index into _path of the waypoint being walked to.
+var _path_index: int = 0
+## Where the current leg began: the previous waypoint, or where the unit stood
+## when the order came. Used to tell when a waypoint has been walked past.
+var _leg_start: Vector3 = Vector3.ZERO
 var _gravity: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 
 var _target: Unit = null
@@ -198,12 +212,13 @@ func _physics_process(delta: float) -> void:
 	if _has_destination:
 		# Orders outrank instinct: walk there, but cut down anything that comes
 		# into reach on the way rather than marching past it.
-		var to_destination := _flat(_destination - global_position)
-		if to_destination.length() <= arrive_radius:
-			_has_destination = false
+		_advance_waypoints()
+		var to_waypoint := _flat(_path[_path_index] - global_position)
+		if _path_index == _path.size() - 1 and to_waypoint.length() <= arrive_radius:
+			_clear_orders()
 		else:
-			desired = to_destination.normalized() * move_speed
-			_face(global_position + to_destination, delta)
+			desired = to_waypoint.normalized() * move_speed
+			_face(global_position + to_waypoint, delta)
 		_strike_anything_in_reach()
 	elif _has_live_target():
 		var to_target := _flat(_target.global_position - global_position)
@@ -279,20 +294,21 @@ func aim_point() -> Vector3:
 ## Called by TacticalMap. The one entry point for movement, so swapping in
 ## pathfinding later means changing only this class.
 func command_move_to(target_position: Vector3) -> void:
-	if _dead or _match_over:
-		return
-	_destination = target_position
-	_has_destination = true
+	var single: Array[Vector3] = [target_position]
+	command_follow_path(single)
 
 
 ## Called by TacticalMap for a drawn path: walk through `points` in order,
 ## world space, ground height already sampled. The last point is the final
-## destination. Contract stub: the gameplay lane replaces the body with real
-## waypoint following; until then it goes straight to the end.
+## destination. Replaces any order already held.
 func command_follow_path(points: Array[Vector3]) -> void:
-	if points.is_empty():
+	if _dead or _match_over or points.is_empty():
 		return
-	command_move_to(points[points.size() - 1])
+	_path = points.duplicate()
+	_path_index = 0
+	_leg_start = global_position
+	_destination = _path[_path.size() - 1]
+	_has_destination = true
 
 
 ## The waypoints still ahead, ending at the destination; empty with no orders.
@@ -300,12 +316,37 @@ func command_follow_path(points: Array[Vector3]) -> void:
 func get_remaining_path() -> Array[Vector3]:
 	var path: Array[Vector3] = []
 	if _has_destination:
-		path.append(_destination)
+		for i in range(_path_index, _path.size()):
+			path.append(_path[i])
 	return path
 
 
 func stop() -> void:
+	_clear_orders()
+
+
+func _clear_orders() -> void:
 	_has_destination = false
+	_path.clear()
+	_path_index = 0
+
+
+## Moves on past every intermediate waypoint already reached. A waypoint counts
+## as reached inside path_pass_radius, or once the unit is beyond it along its
+## leg: separation can shove a man wide of the circle, and he should carry on
+## down the line rather than turn back for a point he has already passed.
+## A loop, so points drawn closer together than the radius do not cost a frame
+## each. The last point is never skipped here; it is arrived at.
+func _advance_waypoints() -> void:
+	while _path_index < _path.size() - 1:
+		var waypoint := _path[_path_index]
+		var to_waypoint := _flat(waypoint - global_position)
+		var leg := _flat(waypoint - _leg_start)
+		var passed := leg.length_squared() > 0.0001 and to_waypoint.dot(leg) <= 0.0
+		if to_waypoint.length() > path_pass_radius and not passed:
+			return
+		_leg_start = waypoint
+		_path_index += 1
 
 
 func has_destination() -> bool:
@@ -499,7 +540,7 @@ func _die() -> void:
 	if _dead:
 		return
 	_dead = true
-	_has_destination = false
+	_clear_orders()
 	_target = null
 	_swing_target = null
 	selected = false
@@ -550,7 +591,7 @@ func _reach_to(other: Node3D) -> float:
 ## in the air is dropped too, so no blow lands after the result is announced.
 func _on_match_ended(_winner: int) -> void:
 	_match_over = true
-	_has_destination = false
+	_clear_orders()
 	_target = null
 	_ward = null
 	_swing_target = null
