@@ -59,6 +59,18 @@ extends Control
 ## A drawn path is resampled to about one waypoint per this many world metres.
 @export var path_waypoint_spacing: float = 4.0
 
+@export_group("War table overlay")
+## Draw only the ink layer, on a transparent background, to be laid over the 3D
+## war table: no paper, grid, river or soldier blips (the relief and the squad
+## tokens show those). The coordinate chain drops its padding, so one pixel of
+## this Control is exactly one pixel of the board's uv. PlayerController turns
+## this on; it is off by default so the paper map and its tests are unchanged.
+@export var overlay_mode: bool = false
+## Line widths, grab radii, drag thresholds and banner sizes are multiplied by
+## this in overlay mode. The 1024 px viewport is stretched over a board that is
+## about half that many screen pixels, so the paper map's sizes read too thin.
+@export var overlay_scale: float = 2.0
+
 @export_group("Appearance")
 ## Aged paper.
 @export var background_color: Color = Color(0.80, 0.72, 0.55)
@@ -183,7 +195,14 @@ func is_capturing() -> bool:
 
 ## The rectangle the map is actually drawn in: the panel minus its padding.
 func map_area() -> Rect2:
+	if overlay_mode:
+		return Rect2(Vector2.ZERO, size)
 	return Rect2(Vector2.ZERO, size).grow(-padding)
+
+
+## Size multiplier for ink, grab radii and thresholds: 1 on the paper map.
+func _k() -> float:
+	return overlay_scale if overlay_mode else 1.0
 
 
 ## Panel pixels -> 0..1 across the map, clamped so a click on the border still
@@ -298,7 +317,7 @@ func press_path_at(at: Vector2) -> void:
 func drag_to(at: Vector2) -> void:
 	_drag_current = at
 	if _press_mode == PressMode.PATH and (_ink.is_empty()
-			or _ink[_ink.size() - 1].distance_to(at) >= ink_point_spacing):
+			or _ink[_ink.size() - 1].distance_to(at) >= ink_point_spacing * _k()):
 		_ink.append(at)
 	queue_redraw()
 
@@ -306,7 +325,7 @@ func drag_to(at: Vector2) -> void:
 ## Left button released: a click picks a squad (or clears), a drag box-selects.
 func release_at(at: Vector2, additive: bool) -> void:
 	_press_mode = PressMode.NONE
-	var was_click := _drag_start.distance_to(at) < box_select_threshold
+	var was_click := _drag_start.distance_to(at) < box_select_threshold * _k()
 
 	if not was_click:
 		var box := Rect2(_drag_start, at - _drag_start).abs()
@@ -328,7 +347,7 @@ func release_at(at: Vector2, additive: bool) -> void:
 ## is a path for the selection (or for the squad it started on, if none).
 func release_path_at(at: Vector2) -> void:
 	_press_mode = PressMode.NONE
-	var was_click := _drag_start.distance_to(at) < box_select_threshold
+	var was_click := _drag_start.distance_to(at) < box_select_threshold * _k()
 	var squad := _grabbed_squad
 	_grabbed_squad = []
 
@@ -347,7 +366,7 @@ func release_path_at(at: Vector2) -> void:
 func squad_at(at: Vector2) -> Array[Node]:
 	var friendly := _friendly_units()
 	var closest: Node = null
-	var closest_distance := select_radius
+	var closest_distance := select_radius * _k()
 	for unit in friendly:
 		var distance := world_to_map(unit.global_position).distance_to(at)
 		if distance <= closest_distance:
@@ -357,8 +376,12 @@ func squad_at(at: Vector2) -> Array[Node]:
 		var squads := SquadOrders.group_by_squad(friendly)
 		for key in squads:
 			var members: Array[Node] = squads[key]
-			if SquadOrders.has_squad(members[0]) \
-					and _banner_rect(world_to_map(SquadOrders.centroid(members))).has_point(at):
+			if not SquadOrders.has_squad(members[0]):
+				continue
+			var centre := world_to_map(SquadOrders.centroid(members))
+			# On the table the token stands at the centroid, so that is the target.
+			if (overlay_mode and centre.distance_to(at) <= select_radius * _k()) \
+					or _banner_rect(centre).has_point(at):
 				closest = members[0]
 				break
 	if closest == null:
@@ -540,7 +563,7 @@ func tower_entries() -> Array[Dictionary]:
 ## enemy home is not clickable: you cannot go there.
 func tower_entry_at(at: Vector2) -> Dictionary:
 	var best: Dictionary = {}
-	var best_distance := tower_select_radius
+	var best_distance := tower_select_radius * _k()
 	for entry in tower_entries():
 		if entry["home"] and not entry["own_home"]:
 			continue
@@ -585,7 +608,7 @@ func _draw_towers() -> void:
 	for entry in tower_entries():
 		var centre := world_to_map(entry["position"])
 		var colour := _team_colour(entry["owner"])
-		var half: float = tower_icon_size * (1.3 if entry["home"] else 1.0)
+		var half: float = tower_icon_size * _k() * (1.3 if entry["home"] else 1.0)
 
 		var radius_px: float = float(entry["radius"]) * pixels_per_metre()
 		if radius_px > 1.0:
@@ -662,6 +685,9 @@ func telegraph_count() -> int:
 # -----------------------------------------------------------------------------
 
 func _draw() -> void:
+	if overlay_mode:
+		_draw_overlay()
+		return
 	var panel := Rect2(Vector2.ZERO, size)
 	draw_rect(panel, background_color, true)
 	draw_rect(panel, border_color, false, 2.0)
@@ -675,9 +701,44 @@ func _draw() -> void:
 	_draw_telegraphs()
 	_draw_order_marker()
 	_draw_ink(_fading_ink, clampf(_fading_ink_life, 0.0, 1.0) * 0.6)
-	if _press_mode == PressMode.PATH and _drag_start.distance_to(_drag_current) >= box_select_threshold:
+	if _press_mode == PressMode.PATH and _drag_start.distance_to(_drag_current) >= box_select_threshold * _k():
 		_draw_ink(_ink + PackedVector2Array([_drag_current]), 1.0)
 	_draw_selection_box()
+
+
+## The ink layer alone, for the war table: everything the player writes or is
+## warned about, nothing the 3D board already shows.
+func _draw_overlay() -> void:
+	_draw_towers()
+	_draw_selection_rings()
+	_draw_telegraphs()
+	_draw_order_marker()
+	_draw_ink(_fading_ink, clampf(_fading_ink_life, 0.0, 1.0) * 0.6)
+	if _press_mode == PressMode.PATH and _drag_start.distance_to(_drag_current) >= box_select_threshold * _k():
+		_draw_ink(_ink + PackedVector2Array([_drag_current]), 1.0)
+	_draw_selection_box()
+
+
+## A ring round each selected squad and a line from every selected soldier to
+## where it is headed. The squad token itself is lit by WarTableTokens.
+func _draw_selection_rings() -> void:
+	var k := _k()
+	var squads := SquadOrders.group_by_squad(selected)
+	for key in squads:
+		var members: Array[Node] = squads[key]
+		var centre := world_to_map(SquadOrders.centroid(members))
+		var radius := 14.0 * k
+		for unit in members:
+			radius = maxf(radius, world_to_map((unit as Node3D).global_position).distance_to(centre) + 8.0 * k)
+		draw_arc(centre, radius, 0.0, TAU, 40, Color(0.0, 0.0, 0.0, 0.5), 5.0 * k, true)
+		draw_arc(centre, radius, 0.0, TAU, 40, selection_color, 3.0 * k, true)
+		for unit in members:
+			var at := world_to_map((unit as Node3D).global_position)
+			draw_circle(at, 1.5 * k, selection_color)
+			if unit.has_method("get_destination") and unit.has_method("has_destination") \
+					and unit.has_destination():
+				draw_line(at, world_to_map(unit.get_destination()),
+						Color(selection_color, 0.6), 1.5 * k, true)
 
 
 ## The river as a blue band, broken where the ground is above the water (the
@@ -755,8 +816,8 @@ func _draw_unit_route(unit: Node, at: Vector2) -> void:
 ## Where a squad's flag is drawn, given its centre on the map. Shared by the
 ## drawing and the hit test so the two cannot drift apart.
 func _banner_rect(centre: Vector2) -> Rect2:
-	var top_left := centre + Vector2(0.0, -marker_pole_height - marker_flag_size.y)
-	return Rect2(top_left, marker_flag_size)
+	var top_left := centre + Vector2(0.0, -marker_pole_height - marker_flag_size.y) * _k()
+	return Rect2(top_left, marker_flag_size * _k())
 
 
 ## One banner per squad, both teams: a pole planted at the squad's centre and a
@@ -817,7 +878,7 @@ func _draw_ink(points: PackedVector2Array, alpha: float) -> void:
 	if points.size() < 2 or alpha <= 0.0:
 		return
 	var colour := Color(ink_color, alpha)
-	draw_polyline(points, colour, ink_width, true)
+	draw_polyline(points, colour, ink_width * _k(), true)
 
 	# Aim the head along the last few pixels of the stroke, not just the final
 	# segment, which is often a jittery one-pixel twitch.
@@ -830,7 +891,7 @@ func _draw_ink(points: PackedVector2Array, alpha: float) -> void:
 	if back.distance_to(tip) < 0.5:
 		return
 	var direction := (tip - back).normalized()
-	var head := 9.0
+	var head := 9.0 * _k()
 	var left := tip - direction.rotated(0.45) * head
 	var right := tip - direction.rotated(-0.45) * head
 	draw_colored_polygon(PackedVector2Array([tip, left, right]), colour)
@@ -845,7 +906,7 @@ func _draw_telegraphs() -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	for telegraph in _telegraphs:
 		var centre := world_to_map(telegraph["position"])
-		var radius := maxf(float(telegraph["radius"]) * pixels_per_metre(), telegraph_min_radius)
+		var radius := maxf(float(telegraph["radius"]) * pixels_per_metre(), telegraph_min_radius * _k())
 		var remaining: float = telegraph["remaining"]
 
 		if remaining <= 0.0:
@@ -879,16 +940,16 @@ func _draw_order_marker() -> void:
 		return
 	# Expanding, fading ring: reads as "order received" without any animation code.
 	var t := 1.0 - _order_marker_life
-	draw_arc(_order_marker, 4.0 + t * 12.0, 0.0, TAU, 20,
-			Color(selection_color, _order_marker_life), 2.0, true)
+	draw_arc(_order_marker, (4.0 + t * 12.0) * _k(), 0.0, TAU, 20,
+			Color(selection_color, _order_marker_life), 2.0 * _k(), true)
 
 
 func _draw_selection_box() -> void:
-	if _press_mode != PressMode.BOX or _drag_start.distance_to(_drag_current) < box_select_threshold:
+	if _press_mode != PressMode.BOX or _drag_start.distance_to(_drag_current) < box_select_threshold * _k():
 		return
 	var box := Rect2(_drag_start, _drag_current - _drag_start).abs()
 	draw_rect(box, Color(selection_color, 0.12), true)
-	draw_rect(box, selection_color, false, 1.0)
+	draw_rect(box, selection_color, false, _k())
 
 
 ## Shows where the tower camera is pointing, so the player can connect what
