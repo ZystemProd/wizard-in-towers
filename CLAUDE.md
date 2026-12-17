@@ -10,6 +10,9 @@ node tree, the diegetic-surface mechanism, combat rules, the Blender asset
 pipeline, and a "Known gaps" list of deliberate stubs. Keep it current: if a
 change makes a line in it wrong, fix the line in the same pass.
 
+**`docs/DESIGN.md` is the design direction** — pitch, pillars, and the current
+milestone. Check new work against its pillars; the manager owns it.
+
 ---
 
 ## Team: manager + role agents
@@ -26,7 +29,7 @@ and is the only one who edits the shared files below. Role agents live in
 | `qa` | nothing (read-only) — runs import, gesture bench, boot test | everything |
 
 **Shared, manager-only files** (the merge-conflict hotspots): `scenes/Main.tscn`,
-`project.godot`, `scripts/core/GameEvents.gd`, `docs/SETUP.md`. A role agent that
+`project.godot`, `scripts/core/GameEvents.gd`, `docs/SETUP.md`, `docs/DESIGN.md`. A role agent that
 needs a change there asks for it in its handoff note.
 
 Workflow:
