@@ -89,6 +89,16 @@ extends Control
 @export var marker_flag_size: Vector2 = Vector2(16.0, 11.0)
 @export var marker_font_size: int = 9
 
+@export_group("Towers")
+## Colour of a tower nobody holds.
+@export var neutral_color: Color = Color(0.50, 0.48, 0.45)
+## Half-size of a tower icon in map pixels; the home towers draw 30% larger.
+@export var tower_icon_size: float = 6.0
+## Grab radius around a tower icon for the teleport double-click, in map pixels.
+@export var tower_select_radius: float = 12.0
+## Two clicks on the same tower within this many milliseconds ask to teleport.
+@export var double_click_msec: int = 400
+
 @export_group("Enemy telegraph")
 ## Danger red, brighter than enemy_color so a warning is never mistaken for
 ## an enemy counter.
@@ -119,6 +129,12 @@ var _order_marker_life: float = 0.0
 var _refresh_accumulator: float = 0.0
 ## Enemy spells being charged: { position: Vector3, delay, remaining, radius }.
 var _telegraphs: Array[Dictionary] = []
+## The tower the player stands on (null = home), from player_teleported.
+var _standing_on: Node3D = null
+var _last_tower_click_msec: int = 0
+var _last_tower_clicked: Node3D = null
+## Needed because a null tower is the home tower, so null cannot mean "none".
+var _tower_click_pending: bool = false
 
 
 func _ready() -> void:
@@ -127,6 +143,9 @@ func _ready() -> void:
 	clip_contents = true
 	GameEvents.enemy_spell_telegraphed.connect(_on_enemy_spell_telegraphed)
 	GameEvents.enemy_spell_cast.connect(_on_enemy_spell_cast)
+	GameEvents.player_teleported.connect(func(tower: Node3D) -> void:
+		_standing_on = tower
+		queue_redraw())
 
 
 func _process(delta: float) -> void:
@@ -230,7 +249,8 @@ func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_LEFT:
 			if button.pressed:
-				if _press_mode == PressMode.NONE:
+				if _press_mode == PressMode.NONE \
+						and not try_tower_double_click(button.position, Time.get_ticks_msec()):
 					press_at(button.position)
 			elif _press_mode == PressMode.BOX:
 				release_at(button.position, button.shift_pressed)
@@ -467,6 +487,129 @@ func _enemy_units() -> Array[Node]:
 
 
 # -----------------------------------------------------------------------------
+# Towers: icons, capture progress, and the double-click that asks to teleport
+# -----------------------------------------------------------------------------
+# Capture towers are found by duck type (group "capture_towers"), so the map
+# never names that class. Home towers come from the TowerWards.
+
+## Everything tower-shaped on the map: { tower: Node3D or null (home), position:
+## Vector3, owner: int, radius: float, capture_team: int, amount: float,
+## home: bool, own_home: bool }. `tower` null is the friendly home tower.
+func tower_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for node in get_tree().get_nodes_in_group(TowerWard.GROUP):
+		var ward := node as TowerWard
+		if ward == null:
+			continue
+		entries.append({
+			"tower": null,
+			"position": ward.global_position,
+			"owner": int(ward.team),
+			"radius": 0.0,
+			"capture_team": -1,
+			"amount": 0.0,
+			"home": true,
+			"own_home": ward.team == Unit.Team.FRIENDLY,
+		})
+	for node in get_tree().get_nodes_in_group(&"capture_towers"):
+		var tower := node as Node3D
+		if tower == null:
+			continue
+		entries.append({
+			"tower": tower,
+			"position": tower.global_position,
+			"owner": int(tower.get("owner_team")),
+			"radius": float(tower.get("capture_radius")),
+			"capture_team": int(tower.get("capture_team")),
+			"amount": float(tower.get("capture_amount")),
+			"home": false,
+			"own_home": false,
+		})
+	return entries
+
+
+## The tower entry under a map point, within tower_select_radius, or {}. The
+## enemy home is not clickable: you cannot go there.
+func tower_entry_at(at: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	var best_distance := tower_select_radius
+	for entry in tower_entries():
+		if entry["home"] and not entry["own_home"]:
+			continue
+		var distance := world_to_map(entry["position"]).distance_to(at)
+		if distance <= best_distance:
+			best_distance = distance
+			best = entry
+	return best
+
+
+## A left press at `at`. The second press on the same tower inside
+## double_click_msec asks to teleport and returns true, so the caller skips
+## the selection press; the first press returns false and selects as before.
+## Own timing rather than InputEventMouseButton.double_click, which does not
+## reliably survive being pushed into a SubViewport.
+func try_tower_double_click(at: Vector2, now_msec: int) -> bool:
+	var entry := tower_entry_at(at)
+	if entry.is_empty():
+		_tower_click_pending = false
+		return false
+	var tower: Node3D = entry["tower"]
+	if _tower_click_pending and _last_tower_clicked == tower \
+			and now_msec - _last_tower_click_msec <= double_click_msec:
+		_tower_click_pending = false
+		GameEvents.teleport_requested.emit(tower)
+		return true
+	_tower_click_pending = true
+	_last_tower_click_msec = now_msec
+	_last_tower_clicked = tower
+	return false
+
+
+func _team_colour(team: int) -> Color:
+	if team == Unit.Team.FRIENDLY:
+		return friendly_color
+	if team == Unit.Team.ENEMY:
+		return enemy_color
+	return neutral_color
+
+
+func _draw_towers() -> void:
+	for entry in tower_entries():
+		var centre := world_to_map(entry["position"])
+		var colour := _team_colour(entry["owner"])
+		var half: float = tower_icon_size * (1.3 if entry["home"] else 1.0)
+
+		var radius_px: float = float(entry["radius"]) * pixels_per_metre()
+		if radius_px > 1.0:
+			draw_circle(centre, radius_px, Color(colour, 0.14))
+			draw_arc(centre, radius_px, 0.0, TAU, 32, Color(colour, 0.7), 1.0, true)
+			var amount: float = clampf(entry["amount"], 0.0, 1.0)
+			if amount > 0.0:
+				# Progress toward whoever is filling it, clockwise from the top.
+				draw_arc(centre, radius_px + 3.0, -PI * 0.5, -PI * 0.5 + TAU * amount, 32,
+						_team_colour(entry["capture_team"]), 3.0, true)
+
+		var icon := Rect2(centre - Vector2(half, half), Vector2(half, half) * 2.0)
+		draw_rect(icon, colour.darkened(0.1), true)
+		draw_rect(icon, ink_color, false, 1.5)
+		# Crenellation notch, so a tower reads as a tower and not a unit blip.
+		draw_rect(Rect2(icon.position + Vector2(half * 0.6, -2.0),
+				Vector2(half * 0.8, 3.0)), ink_color, true)
+
+		var here: bool = entry["tower"] == _standing_on and (not entry["home"] or entry["own_home"])
+		if here:
+			_draw_standing_marker(centre, half)
+
+
+## "You are here": an amber ring and a small wizard hat above the icon.
+func _draw_standing_marker(centre: Vector2, half: float) -> void:
+	draw_arc(centre, half + 4.0, 0.0, TAU, 20, selection_color, 2.0, true)
+	var top := centre + Vector2(0.0, -half - 6.0)
+	draw_colored_polygon(PackedVector2Array([top + Vector2(0, -7), top + Vector2(-4, 1),
+			top + Vector2(4, 1)]), selection_color)
+
+
+# -----------------------------------------------------------------------------
 # Enemy telegraphs
 # -----------------------------------------------------------------------------
 
@@ -517,6 +660,7 @@ func _draw() -> void:
 
 	_draw_grid()
 	_draw_view_cone()
+	_draw_towers()
 	_draw_units()
 	_draw_squad_markers()
 	_draw_telegraphs()

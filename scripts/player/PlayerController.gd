@@ -58,6 +58,17 @@ enum Focus {
 @export var max_mana: float = 100.0
 @export var mana_regen_per_second: float = 6.0
 
+@export_group("Towers and teleporting")
+## Seconds between teleports. Returning home because your tower fell ignores it.
+@export var teleport_cooldown: float = 4.0
+## Seconds the screen takes to fade back in after a teleport. The move itself
+## is instant; the fade hides the cut.
+@export var teleport_fade: float = 0.3
+## Pressing this asks to return to the home tower.
+@export var home_key: Key = KEY_H
+## Extra mana per second for every capture tower the friendly side holds.
+@export var mana_per_held_tower: float = 1.5
+
 @export_group("Prepared spell")
 ## Seconds an armed spell waits for a target before it fizzles. 0 disables the
 ## timeout and the spell stays armed until cast or cancelled.
@@ -87,7 +98,16 @@ var tactical_map: TacticalMap
 var prepared_spell: SpellData = null
 var mana: float = 0.0
 
+## The capture tower the wizard stands on, or null at the home tower. Typed
+## Node3D, not CaptureTower, so this script does not depend on that class.
+var current_tower: Node3D = null
+
 var _prepared_timer: float = 0.0
+var _home_transform: Transform3D = Transform3D.IDENTITY
+var _teleport_cooldown_left: float = 0.0
+var _match_over: bool = false
+var _fade_rect: ColorRect = null
+var _fade_tween: Tween = null
 ## The surface that took the last mouse press. It keeps receiving events until
 ## the button comes up, so a stroke that runs off the edge of the page still
 ## finishes on the page instead of casting into the battlefield.
@@ -116,6 +136,13 @@ func _ready() -> void:
 	mana = max_mana
 	GameEvents.mana_changed.emit(mana, max_mana)
 
+	# Player sits under the tower rig, so this is where "home" is.
+	_home_transform = global_transform
+	_build_fade()
+	GameEvents.teleport_requested.connect(_on_teleport_requested)
+	GameEvents.tower_owner_changed.connect(_on_tower_owner_changed)
+	GameEvents.match_ended.connect(func(_winner: int) -> void: _match_over = true)
+
 	# The spellbook announces recognised gestures; we decide what to do with them.
 	GameEvents.gesture_recognized.connect(_on_gesture_recognized)
 
@@ -123,6 +150,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_teleport_cooldown_left = maxf(0.0, _teleport_cooldown_left - delta)
 	_regenerate_mana(delta)
 	SpellLibrary.tick_cooldowns(delta)
 	_tick_prepared_spell(delta)
@@ -212,6 +240,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		# would bind a variable pattern rather than compare against it.
 		if key.keycode == stow_key and spellbook_surface != null:
 			toggle_spellbook()
+			get_viewport().set_input_as_handled()
+			return
+
+		if key.keycode == home_key:
+			GameEvents.teleport_requested.emit(null)
 			get_viewport().set_input_as_handled()
 			return
 
@@ -403,7 +436,8 @@ func spend_mana(amount: float) -> void:
 func _regenerate_mana(delta: float) -> void:
 	if mana >= max_mana:
 		return
-	mana = minf(max_mana, mana + mana_regen_per_second * delta)
+	var income := mana_regen_per_second + mana_per_held_tower * held_tower_count()
+	mana = minf(max_mana, mana + income * delta)
 	GameEvents.mana_changed.emit(mana, max_mana)
 
 
@@ -437,3 +471,109 @@ func _apply_head_look(relative: Vector2) -> void:
 	_look_yaw = clampf(_look_yaw - relative.x * look_sensitivity, -max_yaw_degrees, max_yaw_degrees)
 	_look_pitch = clampf(_look_pitch - relative.y * look_sensitivity, -max_pitch_degrees, max_pitch_degrees)
 	camera_pivot.rotation_degrees = _rest_rotation_degrees + Vector3(_look_pitch, _look_yaw, 0.0)
+
+
+# -----------------------------------------------------------------------------
+# Capture towers and teleporting
+# -----------------------------------------------------------------------------
+# Written against CaptureTower's duck-typed contract (group "capture_towers",
+# owner_team, stand_transform()) so this script never names the class.
+
+const TOWER_GROUP: StringName = &"capture_towers"
+
+
+## How many capture towers the friendly side holds right now.
+func held_tower_count() -> int:
+	var count := 0
+	for tower in get_tree().get_nodes_in_group(TOWER_GROUP):
+		if _is_friendly_held(tower):
+			count += 1
+	return count
+
+
+func _is_friendly_held(tower: Node) -> bool:
+	return tower != null and int(tower.get("owner_team")) == Unit.Team.FRIENDLY
+
+
+func teleport_cooldown_remaining() -> float:
+	return _teleport_cooldown_left
+
+
+## Tell the player something went wrong with a teleport. There is no notice
+## signal, so this reuses cast_failed with a null spell; the book and the
+## match HUD both show the text.
+func _refuse(reason: String) -> void:
+	GameEvents.cast_failed.emit(null, reason)
+
+
+## `tower` null means home. Refusals leave the player where they are.
+func _on_teleport_requested(tower: Node3D) -> void:
+	if _match_over or TowerWard.match_is_over(get_tree()):
+		return
+	if tower == current_tower:
+		_refuse("Already here")
+		return
+	if tower != null and not _is_friendly_held(tower):
+		_refuse("Teleport: that tower is not yours")
+		return
+	if _teleport_cooldown_left > 0.0:
+		_refuse("Teleport: cooldown %ds" % ceili(_teleport_cooldown_left))
+		return
+	if _teleport_to(tower):
+		_teleport_cooldown_left = teleport_cooldown
+
+
+## Moves the Player node. Returns false when the tower cannot say where to stand.
+func _teleport_to(tower: Node3D) -> bool:
+	var target := _home_transform
+	if tower != null:
+		if not tower.has_method("stand_transform"):
+			return false
+		target = tower.call("stand_transform")
+
+	global_transform = target
+	current_tower = tower
+	clear_prepared_spell()
+	_reset_head_look()
+	_play_fade()
+	GameEvents.player_teleported.emit(tower)
+	return true
+
+
+func _on_tower_owner_changed(tower: Node3D, new_owner: int, _previous_owner: int) -> void:
+	if tower == null or tower != current_tower or new_owner == Unit.Team.FRIENDLY:
+		return
+	_teleport_to(null)
+	_refuse("Tower lost - back home")
+
+
+func _reset_head_look() -> void:
+	_set_looking(false)
+	_look_yaw = 0.0
+	_look_pitch = 0.0
+	if camera_pivot != null:
+		camera_pivot.rotation_degrees = _rest_rotation_degrees
+
+
+## A black rect on its own CanvasLayer, so no scene node is needed. It starts
+## each teleport opaque and fades out: the cut is instant, the fade hides it.
+func _build_fade() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 50
+	_fade_rect = ColorRect.new()
+	_fade_rect.color = Color(0, 0, 0, 1)
+	_fade_rect.modulate.a = 0.0
+	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(_fade_rect)
+	add_child(layer)
+
+
+func _play_fade() -> void:
+	if _fade_rect == null or teleport_fade <= 0.0:
+		return
+	if _fade_tween != null:
+		_fade_tween.kill()
+	_fade_rect.modulate.a = 1.0
+	_fade_tween = create_tween()
+	_fade_tween.tween_property(_fade_rect, "modulate:a", 0.0, teleport_fade)
