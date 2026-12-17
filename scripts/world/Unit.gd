@@ -285,6 +285,25 @@ func command_move_to(target_position: Vector3) -> void:
 	_has_destination = true
 
 
+## Called by TacticalMap for a drawn path: walk through `points` in order,
+## world space, ground height already sampled. The last point is the final
+## destination. Contract stub: the gameplay lane replaces the body with real
+## waypoint following; until then it goes straight to the end.
+func command_follow_path(points: Array[Vector3]) -> void:
+	if points.is_empty():
+		return
+	command_move_to(points[points.size() - 1])
+
+
+## The waypoints still ahead, ending at the destination; empty with no orders.
+## The map draws this for selected units.
+func get_remaining_path() -> Array[Vector3]:
+	var path: Array[Vector3] = []
+	if _has_destination:
+		path.append(_destination)
+	return path
+
+
 func stop() -> void:
 	_has_destination = false
 
