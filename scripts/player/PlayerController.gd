@@ -1,6 +1,6 @@
 class_name PlayerController
 extends Node3D
-## The wizard. Owns the fixed first-person camera, decides which of the three
+## The wizard. Owns the first-person camera and mouse look, decides which of the three
 ## interface areas currently has focus, converts screen clicks into 3D world
 ## targets, and holds the mana pool.
 ##
@@ -23,9 +23,9 @@ enum Focus {
 }
 
 @export_group("Scene wiring")
-## The fixed first-person camera. Left empty, the current viewport camera is used.
+## The first-person camera. Left empty, the current viewport camera is used.
 @export var camera: Camera3D
-## Rotated by the optional head-look. Should be the camera's parent, so that
+## Turned by mouse look. Should be the camera's parent, so that
 ## the camera keeps its own local offset.
 @export var camera_pivot: Node3D
 ## The book page in the wizard's left hand. Assign the DiegeticSurface whose
@@ -48,11 +48,15 @@ enum Focus {
 ## spell ray would otherwise always stop on the book.
 @export_flags_3d_physics var surface_mask: int = 0b10000
 
-@export_group("Spellbook")
-## Raises and lowers the book. Lowered, it sits at the bottom of the frame with
-## only its edge showing: you can see the wizard is still holding it, but the
-## battlefield is unobstructed and the whole view is free for aiming.
-@export var stow_key: Key = KEY_F
+@export_group("Book and map")
+## Raises and lowers the book. Raised, the cursor comes back so you can draw
+## runes and looking around stops. Lowered, it sits at the bottom of the frame
+## with only its edge showing and the mouse turns the head again.
+@export var book_key: Key = KEY_Q
+## Raises and lowers the map, the same way. Raising one puts the other away:
+## the wizard has one free hand's worth of attention, and two cursor surfaces
+## up at once would leave nowhere obvious for a click to go.
+@export var map_key: Key = KEY_E
 
 @export_group("Resources")
 @export var max_mana: float = 100.0
@@ -74,19 +78,18 @@ enum Focus {
 ## timeout and the spell stays armed until cast or cancelled.
 @export var prepared_spell_timeout: float = 8.0
 
-@export_group("Mouse")
-## Keep the cursor inside the window during play. Escape toggles it back off so
-## you can reach other windows.
-@export var confine_mouse: bool = true
-
-@export_group("Head look (optional)")
-## The wizard cannot walk, but letting the player lean into the view sells the
-## tower. Hold the middle mouse button to look around. Off by default because
-## the brief calls for a fixed camera.
-@export var enable_head_look: bool = false
+@export_group("Mouse look")
+## With the book and the map both put away the mouse is captured and turns the
+## wizard's head, all the way round: towers are spread over the whole field, so
+## there is no "front" worth locking the view to. Spells are aimed with the
+## crosshair in the middle of the screen.
+## Degrees of turn per pixel of mouse movement.
 @export var look_sensitivity: float = 0.12
-@export_range(0.0, 90.0, 1.0) var max_yaw_degrees: float = 25.0
-@export_range(0.0, 90.0, 1.0) var max_pitch_degrees: float = 15.0
+## How far above the horizon the wizard can look. The pivot's authored pitch is
+## where the view starts.
+@export_range(0.0, 89.0, 1.0) var max_look_up_degrees: float = 60.0
+## How far below the horizon. Steep, because the battle is at the tower's foot.
+@export_range(0.0, 89.0, 1.0) var max_look_down_degrees: float = 80.0
 
 ## Currently active interface area. Read-only from outside.
 var focus: Focus = Focus.NONE
@@ -112,10 +115,15 @@ var _fade_tween: Tween = null
 ## the button comes up, so a stroke that runs off the edge of the page still
 ## finishes on the page instead of casting into the battlefield.
 var _grabbed_surface: DiegeticSurface = null
-var _mouse_confined: bool = false
-var _looking: bool = false
-var _look_return_position: Vector2 = Vector2.ZERO
+## Escape hands the cursor back to the desktop. While set, nothing captures or
+## confines the mouse; a click on the game takes it back.
+var _cursor_released: bool = false
+## Where the cursor was when each surface was last lowered, keyed by surface.
+## Restored when that surface comes up again.
+var _cursor_memory: Dictionary = {}
 var _rest_rotation_degrees: Vector3 = Vector3.ZERO
+## Absolute head angles in degrees, written onto the pivot every change. Kept
+## here rather than read back from the pivot so yaw can wrap cleanly.
 var _look_yaw: float = 0.0
 var _look_pitch: float = 0.0
 
@@ -127,6 +135,8 @@ func _ready() -> void:
 		push_warning("PlayerController: no Camera3D assigned and none active. Targeting is disabled.")
 	if camera_pivot != null:
 		_rest_rotation_degrees = camera_pivot.rotation_degrees
+		_look_pitch = _rest_rotation_degrees.x
+		_look_yaw = _rest_rotation_degrees.y
 
 	if spellbook_surface != null:
 		spellbook = spellbook_surface.get_content() as SpellbookDrawer
@@ -146,7 +156,9 @@ func _ready() -> void:
 	# The spellbook announces recognised gestures; we decide what to do with them.
 	GameEvents.gesture_recognized.connect(_on_gesture_recognized)
 
-	_set_mouse_confined(confine_mouse)
+	# Both surfaces have run their own _ready (children first), so whether
+	# either starts raised is already settled.
+	_apply_mouse_mode()
 
 
 func _process(delta: float) -> void:
@@ -186,15 +198,23 @@ func _update_focus() -> void:
 		GameEvents.focus_changed.emit(focus, previous)
 
 
+## In look mode the crosshair is always up in the middle of the screen, because
+## with the cursor hidden it is the only way to know what a click will hit. It
+## takes the armed spell's colour. In cursor mode it only follows the mouse
+## while a spell is armed, as before.
 func _update_reticle() -> void:
 	if reticle == null:
 		return
+	var looking := is_mouse_looking()
 	var aiming := focus == Focus.WORLD and prepared_spell != null
-	reticle.visible = aiming
-	if not aiming:
+	reticle.visible = looking or aiming
+	if not reticle.visible:
 		return
-	reticle.global_position = get_viewport().get_mouse_position() - reticle.size * 0.5
-	reticle.modulate = prepared_spell.color
+	reticle.global_position = aim_point() - reticle.size * 0.5
+	if prepared_spell != null:
+		reticle.modulate = prepared_spell.color
+	else:
+		reticle.modulate = Color(1, 1, 1, 0.55)
 
 
 # -----------------------------------------------------------------------------
@@ -209,6 +229,19 @@ func _update_reticle() -> void:
 ## to be explicit: _route_surface_input returns true when the book or the map
 ## took the event.
 func _unhandled_input(event: InputEvent) -> void:
+	# A click on the game after Escape takes the mouse back, and does nothing
+	# else: the player was clicking to return, not to cast.
+	if _cursor_released and event is InputEventMouseButton and event.is_pressed():
+		_cursor_released = false
+		_apply_mouse_mode()
+		get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion and is_mouse_looking():
+		_apply_mouse_look((event as InputEventMouseMotion).relative)
+		get_viewport().set_input_as_handled()
+		return
+
 	if event is InputEventMouseButton or event is InputEventMouseMotion:
 		if _route_surface_input(event):
 			get_viewport().set_input_as_handled()
@@ -225,21 +258,19 @@ func _unhandled_input(event: InputEvent) -> void:
 				if button.pressed and prepared_spell != null:
 					clear_prepared_spell()
 					get_viewport().set_input_as_handled()
-			MOUSE_BUTTON_MIDDLE:
-				if enable_head_look:
-					_set_looking(button.pressed)
-					get_viewport().set_input_as_handled()
-
-	elif event is InputEventMouseMotion and _looking:
-		_apply_head_look((event as InputEventMouseMotion).relative)
 
 	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var key := event as InputEventKey
 
-		# Checked before the match because the key is configurable, and `match`
+		# Checked before the match because the keys are configurable, and `match`
 		# would bind a variable pattern rather than compare against it.
-		if key.keycode == stow_key and spellbook_surface != null:
+		if key.keycode == book_key and spellbook_surface != null:
 			toggle_spellbook()
+			get_viewport().set_input_as_handled()
+			return
+
+		if key.keycode == map_key and map_surface != null:
+			toggle_map()
 			get_viewport().set_input_as_handled()
 			return
 
@@ -254,13 +285,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				if prepared_spell != null:
 					clear_prepared_spell()
 				else:
-					_set_mouse_confined(not _mouse_confined)
+					_cursor_released = not _cursor_released
+					_apply_mouse_mode()
 				get_viewport().set_input_as_handled()
 
 
-## Which interface surface, if any, the cursor is pointing at.
+## Where a spell or a surface ray is aimed from, in viewport pixels: the centre
+## of the screen while mouse-looking, the cursor otherwise.
+func aim_point() -> Vector2:
+	if is_mouse_looking():
+		return get_viewport().get_visible_rect().size * 0.5
+	return get_viewport().get_mouse_position()
+
+
+## Which interface surface, if any, the aim point is on.
 func surface_under_cursor() -> DiegeticSurface:
-	var hit := raycast_from_screen(get_viewport().get_mouse_position(), surface_mask)
+	var hit := raycast_from_screen(aim_point(), surface_mask)
 	if hit.is_empty():
 		return null
 	return hit.get("collider") as DiegeticSurface
@@ -268,7 +308,7 @@ func surface_under_cursor() -> DiegeticSurface:
 
 ## Hands a mouse event to the book or the map. Returns true if one took it.
 func _route_surface_input(event: InputEvent) -> bool:
-	if camera == null or _looking:
+	if camera == null or is_mouse_looking():
 		return false
 
 	var button := event as InputEventMouseButton
@@ -307,19 +347,65 @@ func toggle_spellbook() -> void:
 		set_spellbook_raised(not spellbook_surface.is_raised())
 
 
-## Lowering has to tidy up after itself. A half-drawn stroke the player can no
-## longer see is not a stroke they can finish, and a surface still holding the
-## mouse grab would keep eating clicks meant for the battlefield.
-func set_spellbook_raised(value: bool) -> void:
-	if spellbook_surface == null or spellbook_surface.is_raised() == value:
-		return
-	spellbook_surface.set_raised(value)
+func toggle_map() -> void:
+	if map_surface != null:
+		set_map_raised(not map_surface.is_raised())
 
-	if not value:
-		if _grabbed_surface == spellbook_surface:
-			_grabbed_surface = null
-		if spellbook != null and spellbook.is_capturing():
-			spellbook.clear()
+
+## Raising the book puts the map away, and either one being up switches the
+## mouse from turning the head to driving a cursor.
+func set_spellbook_raised(value: bool) -> void:
+	_switch_surfaces(spellbook_surface if value else null, spellbook_surface)
+
+
+func set_map_raised(value: bool) -> void:
+	_switch_surfaces(map_surface if value else null, map_surface)
+
+
+## Puts every surface but `wanted` down and `wanted` (or none) up, then sets the
+## mouse mode once. Doing it in one pass matters: lowering the book on the way
+## to the map must not flick the mouse into capture for a frame, or the cursor
+## would jump.
+##
+## The cursor is remembered per surface. Lowering one stores where the cursor
+## was; raising it again puts the cursor back there, so you pick up on the
+## page or the map exactly where you left off.
+func _switch_surfaces(wanted: DiegeticSurface, touched: DiegeticSurface) -> void:
+	if wanted == null and (touched == null or not touched.is_raised()):
+		return
+	var cursor := get_viewport().get_mouse_position()
+	for surface in [spellbook_surface, map_surface]:
+		if surface != null and surface != wanted and surface.is_raised():
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				_cursor_memory[surface] = cursor
+			_set_surface_raised(surface, false)
+	if spellbook != null and not spellbook_surface.is_raised() and spellbook.is_capturing():
+		# A half-drawn stroke the player can no longer see is not one they
+		# can finish.
+		spellbook.clear()
+
+	var newly_raised := wanted != null and not wanted.is_raised()
+	_set_surface_raised(wanted, true)
+	_apply_mouse_mode()
+	if newly_raised and not _cursor_released:
+		# First time up there is nothing remembered. The middle of the screen
+		# sits between book and map, the same distance from either.
+		#
+		# Viewport.warp_mouse, not Input.warp_mouse: the remembered spot is in
+		# viewport coordinates, and with canvas_items stretch on a maximised
+		# window those are smaller than window pixels. Input.warp_mouse takes
+		# window pixels, so it put the cursor proportionally up and to the left.
+		get_viewport().warp_mouse(_cursor_memory.get(wanted, get_viewport().get_visible_rect().size * 0.5))
+
+
+## Lowering has to tidy up after itself: a surface still holding the mouse grab
+## would keep eating clicks meant for the battlefield.
+func _set_surface_raised(surface: DiegeticSurface, value: bool) -> void:
+	if surface == null or surface.is_raised() == value:
+		return
+	surface.set_raised(value)
+	if not value and _grabbed_surface == surface:
+		_grabbed_surface = null
 
 
 # -----------------------------------------------------------------------------
@@ -351,7 +437,7 @@ func raycast_from_screen(screen_position: Vector2, mask: int = -1) -> Dictionary
 ## Where on the ground the cursor is pointing, ignoring units. Handy for ground
 ## previews. Returns false in `hit` when the ray misses the terrain entirely.
 func ground_point_under_cursor() -> Dictionary:
-	return raycast_from_screen(get_viewport().get_mouse_position(), 0b1)
+	return raycast_from_screen(aim_point(), 0b1)
 
 
 # -----------------------------------------------------------------------------
@@ -392,7 +478,7 @@ func _tick_prepared_spell(delta: float) -> void:
 func _try_cast_at_cursor() -> void:
 	if prepared_spell == null:
 		return
-	var hit := raycast_from_screen(get_viewport().get_mouse_position())
+	var hit := raycast_from_screen(aim_point())
 	if hit.is_empty():
 		GameEvents.cast_failed.emit(prepared_spell, "nothing under the cursor")
 		return
@@ -445,32 +531,38 @@ func _regenerate_mana(delta: float) -> void:
 # Mouse mode and head look
 # -----------------------------------------------------------------------------
 
-## CONFINED keeps the cursor inside the window but still visible, which is what
-## a mouse-driven game like this wants. VISIBLE lets it leave. We never use
-## CAPTURED except during head-look, because a hidden cursor cannot draw runes.
-func _set_mouse_confined(confined: bool) -> void:
-	_mouse_confined = confined
-	Input.mouse_mode = Input.MOUSE_MODE_CONFINED if confined else Input.MOUSE_MODE_VISIBLE
+## True while the book or the map is up: the mouse drives a cursor.
+func is_cursor_mode() -> bool:
+	return (spellbook_surface != null and spellbook_surface.is_raised()) \
+			or (map_surface != null and map_surface.is_raised())
 
 
-func _set_looking(active: bool) -> void:
-	if active == _looking or camera_pivot == null:
-		return
-	_looking = active
-	if active:
-		# Remember where the cursor was so the player does not lose their place
-		# in the spellbook while glancing across the battlefield.
-		_look_return_position = get_viewport().get_mouse_position()
+## True while the mouse turns the head: both surfaces down and the cursor not
+## handed back to the desktop with Escape.
+func is_mouse_looking() -> bool:
+	return camera_pivot != null and not _cursor_released and not is_cursor_mode()
+
+
+## The one place the OS mouse mode is set, so the three states (looking,
+## cursor, released) can never disagree with it.
+##
+## Looking uses CAPTURED: hidden, and motion keeps arriving at the window edge,
+## which full turns need. Cursor mode uses CONFINED rather than VISIBLE so a
+## fast stroke on the book cannot slide off into another window.
+func _apply_mouse_mode() -> void:
+	if _cursor_released:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif is_mouse_looking():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
-		_set_mouse_confined(_mouse_confined)
-		Input.warp_mouse(_look_return_position)
+		Input.mouse_mode = Input.MOUSE_MODE_CONFINED
 
 
-func _apply_head_look(relative: Vector2) -> void:
-	_look_yaw = clampf(_look_yaw - relative.x * look_sensitivity, -max_yaw_degrees, max_yaw_degrees)
-	_look_pitch = clampf(_look_pitch - relative.y * look_sensitivity, -max_pitch_degrees, max_pitch_degrees)
-	camera_pivot.rotation_degrees = _rest_rotation_degrees + Vector3(_look_pitch, _look_yaw, 0.0)
+func _apply_mouse_look(relative: Vector2) -> void:
+	_look_yaw = wrapf(_look_yaw - relative.x * look_sensitivity, -180.0, 180.0)
+	_look_pitch = clampf(_look_pitch - relative.y * look_sensitivity,
+			-max_look_down_degrees, max_look_up_degrees)
+	camera_pivot.rotation_degrees = Vector3(_look_pitch, _look_yaw, _rest_rotation_degrees.z)
 
 
 # -----------------------------------------------------------------------------
@@ -547,10 +639,11 @@ func _on_tower_owner_changed(tower: Node3D, new_owner: int, _previous_owner: int
 	_refuse("Tower lost - back home")
 
 
+## A new tower faces its own way, so the head starts again from the pivot's
+## authored pose relative to it.
 func _reset_head_look() -> void:
-	_set_looking(false)
-	_look_yaw = 0.0
-	_look_pitch = 0.0
+	_look_pitch = _rest_rotation_degrees.x
+	_look_yaw = _rest_rotation_degrees.y
 	if camera_pivot != null:
 		camera_pivot.rotation_degrees = _rest_rotation_degrees
 

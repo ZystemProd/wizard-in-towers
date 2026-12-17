@@ -68,7 +68,7 @@ Main                                    (Node3D)
 │   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 60 of its rig (home rigs sit at y = 30 on a hill)
 │   │   └── Player                      ← PlayerController.gd, at (0, 62.2, −3.6) of its rig, 92.2 m above sea level
 │   │       └── CameraPivot             (Node3D) pitched −20°
-│   │           └── Camera3D            the fixed first-person camera
+│   │           └── Camera3D            the first-person camera (mouse look turns CameraPivot)
 │   │               ├── SpellbookSurface  ← DiegeticSurface.gd   collision_layer 16
 │   │               │   ├── SpellbookViewport   (SubViewport, 512 × 336)
 │   │               │   │   └── SpellbookPage   ← SpellbookDrawer.gd
@@ -107,7 +107,7 @@ shot has to outlive the man who loosed it. `Unit` finds that container through
 the group name and falls back to the scene root.
 
 The two surfaces are children of the **camera**, so they stay locked to the view
-the way held objects would, and the optional head-look moves them with your gaze.
+the way held objects would, and mouse look carries them round with your gaze.
 
 ### How a 2D interface ends up on a book page
 
@@ -227,9 +227,10 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 | Right drag | On the map | Draw a path; the selection walks along it in formation (`Unit.command_follow_path`, waypoints every ~4 m). With nothing selected, orders the squad under the press. |
 | Double-click a tower | On the map | Teleport to a capture tower your side holds, or your home tower. 4 s cooldown. |
 | H | Anywhere | Teleport back to your home tower. |
-| F | Anywhere | Raise or lower the spellbook. It starts lowered. |
-| Escape | Anywhere | Cancel the armed spell; press again to free the cursor. |
-| Middle mouse (hold) | — | Head-look, if enabled on `Player`. |
+| Mouse | Book and map down | Look around: a full 360° turn, pitch clamped by `max_look_up_degrees` / `max_look_down_degrees` on `Player`. Spells aim at the centre crosshair. |
+| Q | Anywhere | Raise or lower the spellbook. Raised, the cursor comes back for drawing and looking stops. Puts the map away. |
+| E | Anywhere | Raise or lower the map, the same way. Puts the book away. |
+| Escape | Anywhere | Cancel the armed spell; press again to free the cursor. Click the game to take it back. |
 | F1 | Anywhere | Show or hide the debug spawn panel. |
 | Shift + a spawn button | Debug panel | Spawn five instead of one. |
 
@@ -237,8 +238,20 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 
 The book starts lowered: dropped to the bottom-left with only its top edge and
 spine in frame, so you can see the wizard is holding something but the
-battlefield is unobstructed. **F** raises it to reading height, **F** again puts
-it away.
+battlefield is unobstructed. **Q** raises it to reading height, **Q** again puts
+it away. The map works the same on **E** and also starts lowered.
+
+Which surface is up decides what the mouse does. With both down the mouse is
+captured and turns the head (`PlayerController.is_mouse_looking()`), and
+`aim_point()` is the centre of the screen. With either up the mouse is a
+confined cursor again, and `aim_point()` is the cursor, so you can still click past the book into the battlefield.
+Only one is up at a time: raising one lowers the other.
+Each surface remembers where the cursor was when it was lowered and puts it
+back there when raised again (`_cursor_memory`); the first time, it starts in
+the middle of the screen. Raising and lowering go through one
+`_switch_surfaces()` pass, so swapping book for map never flicks the mouse
+into capture in between.
+`_apply_mouse_mode()` is the only place `Input.mouse_mode` is written.
 
 Lowered, it is completely inert. Its collider leaves the physics query, so the
 patch of screen it occupies is ordinary battlefield you can aim and cast
@@ -250,8 +263,8 @@ The two poses live on `SpellbookSurface` as `stowed_offset` and
 `stowed_rotation`, both measured **from** the authored pose rather than being
 absolute, so the raised position can be re-tuned without re-deriving the lowered
 one. Lowering never writes to the authored transform, so toggling cannot drift
-it. The mechanism is on `DiegeticSurface` rather than the spellbook, so the map
-can be given the same treatment by filling in the same two properties.
+it. The mechanism is on `DiegeticSurface` rather than the spellbook; `MapSurface`
+uses the same two properties for its own lowered pose.
 
 The runes, drawn along the top of the page (the bottom-left corner is under
 the hand):
