@@ -17,12 +17,13 @@ extends Control
 ## as the uv. Everything else keeps working.
 ##
 ## THE MAP READS IN SQUADS
-##   The player commands squads, not soldiers (DESIGN.md, pillar 2). A click on
-##   any soldier selects his whole squad, a box selects every squad it touches,
-##   and orders are DRAWN: press on a squad, drag an ink arrow to where it should
-##   go, release. Same verb as casting a rune. Pressing on empty paper is a box
-##   select instead, so the two never collide. Right-click still orders the
-##   selection, as a fallback while the drawn order is being playtested.
+##   The player commands squads, not soldiers (DESIGN.md, pillar 2). The left
+##   button only selects: a click on any soldier or flag takes his whole squad, a
+##   drag is always a box select (shift adds). The right button orders: a click
+##   sends the selection straight to a point, formation kept; hold and drag draws
+##   an ink path and the selected squads walk ALONG it, formation sliding down
+##   the line. With nothing selected, a right-drag that starts on a friendly squad
+##   orders (and selects) that squad.
 ##   The squad arithmetic lives in SquadOrders so it can be tested headless.
 
 @export_group("World mapping")
@@ -45,13 +46,15 @@ extends Control
 @export_group("Interaction")
 ## Grab radius, in map pixels, around a soldier blip. Pressing within it picks
 ## up that soldier's whole squad. Generous on purpose: the map is small on
-## screen and a drawn order that starts as a box-select is a frustrating miss.
+## screen and a missed click is frustrating.
 @export var select_radius: float = 14.0
-## Drag further than this and a press becomes a box or an order, not a click.
+## Drag further than this and a press becomes a box or a path, not a click.
 @export var box_select_threshold: float = 6.0
 ## Ink points closer together than this are dropped, so a slow drag does not
-## pile up thousands of points in the arrow.
+## pile up thousands of points in the path.
 @export var ink_point_spacing: float = 3.0
+## A drawn path is resampled to about one waypoint per this many world metres.
+@export var path_waypoint_spacing: float = 4.0
 
 @export_group("Appearance")
 ## Aged paper.
@@ -99,16 +102,16 @@ extends Control
 ## Units the player currently commands. Read-only from outside.
 var selected: Array[Node] = []
 
-enum PressMode { NONE, BOX, SQUAD }
+enum PressMode { NONE, BOX, PATH }
 
 var _press_mode: PressMode = PressMode.NONE
 var _drag_start: Vector2 = Vector2.ZERO
 var _drag_current: Vector2 = Vector2.ZERO
-## The squad picked up by the current press, when it started on one.
+## The squad under the press point, when it started on one.
 var _grabbed_squad: Array[Node] = []
-## The arrow being drawn, in map pixels.
+## The path being drawn, in map pixels.
 var _ink: PackedVector2Array = PackedVector2Array()
-## The last arrow, left on the paper to fade after the order is given.
+## The last path, left on the paper to fade after the order is given.
 var _fading_ink: PackedVector2Array = PackedVector2Array()
 var _fading_ink_life: float = 0.0
 var _order_marker: Vector2 = Vector2.ZERO
@@ -218,9 +221,8 @@ func _sample_height(x: float, z: float) -> float:
 
 
 # -----------------------------------------------------------------------------
-# Input. Left press on a squad: click selects it, drag draws an order.
-# Left press on paper: click clears, drag box-selects. Right click: fallback
-# order for the current selection.
+# Input. Left: click selects a squad, drag box-selects, always. Right: click
+# orders a straight move, drag draws a path to walk.
 # -----------------------------------------------------------------------------
 
 func _gui_input(event: InputEvent) -> void:
@@ -228,12 +230,17 @@ func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_LEFT:
 			if button.pressed:
-				press_at(button.position)
-			elif _press_mode != PressMode.NONE:
+				if _press_mode == PressMode.NONE:
+					press_at(button.position)
+			elif _press_mode == PressMode.BOX:
 				release_at(button.position, button.shift_pressed)
 			accept_event()
-		elif button.button_index == MOUSE_BUTTON_RIGHT and button.pressed:
-			_issue_move_order(button.position)
+		elif button.button_index == MOUSE_BUTTON_RIGHT:
+			if button.pressed:
+				if _press_mode == PressMode.NONE:
+					press_path_at(button.position)
+			elif _press_mode == PressMode.PATH:
+				release_path_at(button.position)
 			accept_event()
 
 	elif event is InputEventMouseMotion and _press_mode != PressMode.NONE:
@@ -241,35 +248,39 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 
-## Left button went down. Split out of _gui_input so tests can drive it.
-func press_at(at: Vector2) -> void:
+func _begin_press(at: Vector2, mode: PressMode) -> void:
 	_drag_start = at
 	_drag_current = at
 	_grabbed_squad = squad_at(at)
-	_press_mode = PressMode.SQUAD if not _grabbed_squad.is_empty() else PressMode.BOX
+	_press_mode = mode
 	_ink = PackedVector2Array([at])
 	queue_redraw()
 
 
+## Left button went down. Split out of _gui_input so tests can drive it.
+func press_at(at: Vector2) -> void:
+	_begin_press(at, PressMode.BOX)
+
+
+## Right button went down.
+func press_path_at(at: Vector2) -> void:
+	_begin_press(at, PressMode.PATH)
+
+
 func drag_to(at: Vector2) -> void:
 	_drag_current = at
-	if _press_mode == PressMode.SQUAD and (_ink.is_empty()
+	if _press_mode == PressMode.PATH and (_ink.is_empty()
 			or _ink[_ink.size() - 1].distance_to(at) >= ink_point_spacing):
 		_ink.append(at)
 	queue_redraw()
 
 
+## Left button released: a click picks a squad (or clears), a drag box-selects.
 func release_at(at: Vector2, additive: bool) -> void:
-	var mode := _press_mode
 	_press_mode = PressMode.NONE
 	var was_click := _drag_start.distance_to(at) < box_select_threshold
 
-	if mode == PressMode.SQUAD and not was_click:
-		_ink.append(at)
-		_order_drawn(_grabbed_squad, at, additive)
-	elif mode == PressMode.SQUAD:
-		_finish_selection(_grabbed_squad, additive)
-	elif not was_click:
+	if not was_click:
 		var box := Rect2(_drag_start, at - _drag_start).abs()
 		var touched: Array[Node] = []
 		for unit in _friendly_units():
@@ -277,10 +288,28 @@ func release_at(at: Vector2, additive: bool) -> void:
 				touched.append(unit)
 		_finish_selection(SquadOrders.expand_to_squads(touched, _friendly_units()), additive)
 	else:
-		# A click on bare paper: deselect, unless adding.
-		_finish_selection([] as Array[Node], additive)
+		# A click: the squad under it, or bare paper, which deselects unless adding.
+		_finish_selection(_grabbed_squad, additive)
 
 	_grabbed_squad = []
+	_ink = PackedVector2Array()
+	queue_redraw()
+
+
+## Right button released: a click is a straight move for the selection, a drag
+## is a path for the selection (or for the squad it started on, if none).
+func release_path_at(at: Vector2) -> void:
+	_press_mode = PressMode.NONE
+	var was_click := _drag_start.distance_to(at) < box_select_threshold
+	var squad := _grabbed_squad
+	_grabbed_squad = []
+
+	if was_click:
+		_issue_move_order(at)
+	else:
+		_ink.append(at)
+		_path_drawn(squad)
+
 	_ink = PackedVector2Array()
 	queue_redraw()
 
@@ -322,32 +351,56 @@ func _finish_selection(picked: Array[Node], additive: bool) -> void:
 	queue_redraw()
 
 
-## A drawn arrow was released. The squad it started on goes to the arrow's end;
-## if that squad was already selected, the rest of the selection goes too, in
-## formation around it. An unselected squad becomes the selection, so its
-## orders stay legible on the map.
-func _order_drawn(squad: Array[Node], at: Vector2, additive: bool) -> void:
+## A path was drawn. The current selection walks it; with no selection the squad
+## the stroke started on does, and becomes the selection so its orders stay
+## legible on the map. A stroke from bare paper with nothing selected does nothing.
+func _path_drawn(squad: Array[Node]) -> void:
 	_prune_selection()
-	var squad_is_selected := false
-	for unit in squad:
-		if selected.has(unit):
-			squad_is_selected = true
-			break
-
-	var ordered: Array[Node] = squad.duplicate()
-	if squad_is_selected:
-		for unit in selected:
-			if not ordered.has(unit):
-				ordered.append(unit)
-	else:
-		_finish_selection(squad, additive)
+	if selected.is_empty():
+		if squad.is_empty():
+			return
+		_finish_selection(squad, false)
 
 	_fading_ink = _ink
 	_fading_ink_life = 1.2
-	order_units(ordered, SquadOrders.centroid(squad), at)
+	var units: Array[Node] = selected.duplicate()
+	var paths := build_unit_paths(units, _ink)
+	for unit in paths:
+		var points: Array[Vector3] = paths[unit]
+		if unit.has_method("command_follow_path"):
+			unit.command_follow_path(points)
+		elif unit.has_method("command_move_to"):
+			unit.command_move_to(points[points.size() - 1])
+
+	_order_marker = _ink[_ink.size() - 1]
+	_order_marker_life = 1.0
+	GameEvents.move_order_issued.emit(units, map_to_world(_ink[_ink.size() - 1]))
+	queue_redraw()
 
 
-## Right-click fallback: the selection's centre goes to the clicked point.
+## The world waypoints each unit should walk for an ink stroke in map pixels:
+## the stroke resampled to one point per path_waypoint_spacing metres, the group's
+## centroid placed on its first point, every soldier keeping his offset from the
+## centroid. Clamped to world_bounds, heights sampled. Returns { unit: Array[Vector3] }.
+func build_unit_paths(units: Array[Node], ink: PackedVector2Array) -> Dictionary:
+	var world_points: Array[Vector3] = []
+	for point in ink:
+		world_points.append(map_to_world(point))
+	var resampled := SquadOrders.resample_path(world_points, path_waypoint_spacing)
+	var shifted := SquadOrders.shift_path(units, SquadOrders.centroid(units), resampled)
+	for unit in shifted:
+		var points: Array[Vector3] = shifted[unit]
+		for i in points.size():
+			var p := points[i]
+			p.x = clampf(p.x, world_bounds.position.x, world_bounds.end.x)
+			p.z = clampf(p.z, world_bounds.position.y, world_bounds.end.y)
+			if sample_terrain_height:
+				p.y = _sample_height(p.x, p.z)
+			points[i] = p
+	return shifted
+
+
+## Right-click: the selection's centre goes to the clicked point.
 func _issue_move_order(at: Vector2) -> void:
 	_prune_selection()
 	if selected.is_empty():
@@ -469,7 +522,7 @@ func _draw() -> void:
 	_draw_telegraphs()
 	_draw_order_marker()
 	_draw_ink(_fading_ink, clampf(_fading_ink_life, 0.0, 1.0) * 0.6)
-	if _press_mode == PressMode.SQUAD and _drag_start.distance_to(_drag_current) >= box_select_threshold:
+	if _press_mode == PressMode.PATH and _drag_start.distance_to(_drag_current) >= box_select_threshold:
 		_draw_ink(_ink + PackedVector2Array([_drag_current]), 1.0)
 	_draw_selection_box()
 
@@ -501,6 +554,20 @@ func _draw_units() -> void:
 				if unit.has_destination():
 					draw_line(at, world_to_map(unit.get_destination()),
 							Color(selection_color, 0.45), 1.0, true)
+
+
+## The way still ahead of a selected unit, so orders stay legible: the remaining
+## waypoints when the unit reports them, else a line to its destination.
+func _draw_unit_route(unit: Node, at: Vector2) -> void:
+	var route := PackedVector2Array([at])
+	if unit.has_method("get_remaining_path"):
+		for point in unit.get_remaining_path():
+			route.append(world_to_map(point))
+	elif unit.has_method("get_destination") and unit.has_method("has_destination") \
+			and unit.has_destination():
+		route.append(world_to_map(unit.get_destination()))
+	if route.size() >= 2:
+		draw_polyline(route, Color(selection_color, 0.45), 1.0, true)
 
 
 ## Where a squad's flag is drawn, given its centre on the map. Shared by the
