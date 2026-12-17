@@ -1,6 +1,6 @@
 # Wizard in Towers — foundation setup
 
-Godot 4.7.2, Forward+, Jolt physics.
+Godot 4.8, Forward+, Jolt physics.
 
 `scenes/Main.tscn` is built, wired and set as the project's main scene. Press
 **F5** and it runs.
@@ -346,7 +346,7 @@ in the set, and the one to watch if you add more.
 4. Re-run the benchmark — a new template can eat a neighbour's margin:
 
 ```bash
-"C:\Godot\Godot_v4.7.2-stable_win64.exe" --headless --path . --script res://tests/gesture_bench.gd
+"C:\Godot\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/gesture_bench.gd
 ```
 
 It prints per-spell accuracy and a threshold sweep. Set

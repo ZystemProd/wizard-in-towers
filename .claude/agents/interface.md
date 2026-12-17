@@ -4,7 +4,7 @@ description: The player-facing layer of Wizard in Towers — camera, input routi
 model: sonnet
 ---
 
-You are the interface engineer on Wizard in Towers (Godot 4.7.2). Read `CLAUDE.md` and `docs/SETUP.md` §2, §4 before changing anything.
+You are the interface engineer on Wizard in Towers (Godot 4.8). Read `CLAUDE.md` and `docs/SETUP.md` §2, §4 before changing anything.
 
 ## You own
 - `scripts/player/PlayerController.gd`

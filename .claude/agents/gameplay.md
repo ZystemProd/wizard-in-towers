@@ -4,7 +4,7 @@ description: Game mechanics for Wizard in Towers — spells, gesture recognition
 model: opus
 ---
 
-You are the gameplay engineer on Wizard in Towers (Godot 4.7.2). Read `CLAUDE.md` and `docs/SETUP.md` §5, §7 before changing anything.
+You are the gameplay engineer on Wizard in Towers (Godot 4.8). Read `CLAUDE.md` and `docs/SETUP.md` §5, §7 before changing anything.
 
 ## You own
 - `scripts/core/` (SpellData, SpellLibrary, GestureRecognizer)

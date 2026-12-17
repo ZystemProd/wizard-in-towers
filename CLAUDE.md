@@ -1,6 +1,6 @@
 # Wizard in Towers
 
-First-person spellcasting/strategy game in **Godot 4.7.2** (Forward+, Jolt, Vulkan — switched from D3D12 after a GPU device-removed black screen on 2026-12-17).
+First-person spellcasting/strategy game in **Godot 4.8** (Forward+, Jolt, D3D12). Moved from 4.7.2 on 2026-12-17 after D3D12 lost the GPU device (black screen) on 4.7.2; Vulkan is the fallback if it recurs.
 The player is a stationary wizard on a tower: draw runes on a book held in the
 left hand, command units on a map lying on the parapet, cast into the
 battlefield below.
@@ -53,12 +53,12 @@ one after the other.
 The editor binary is at:
 
 ```
-C:\Users\Mattias Viklund\Godot\Godot_v4.7.2-stable_win64.exe
+C:\Users\Mattias Viklund\Godot\Godot_v4.8-stable_win64.exe
 ```
 
 It used to be run straight out of `%TEMP%`, where Windows deleted it overnight
 and the game stopped starting. Do not run it from Temp again. If it is missing,
-re-extract `~/Downloads/Godot_v4.7.2-stable_win64.exe.zip` to the path above
+re-extract `~/Downloads/Godot_v4.8-stable_win64.exe.zip` to the path above
 rather than guessing at another location.
 
 Blender is reachable over MCP through the lowercase `blender` server. The
