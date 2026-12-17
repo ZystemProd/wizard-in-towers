@@ -19,6 +19,8 @@
 [ext_resource type="Script" path="res://scripts/ui/MatchHud.gd" id="16_hud"]
 [ext_resource type="Script" uid="uid://duvanq34wfm0l" path="res://scripts/world/CaptureTower.gd" id="18_capture"]
 [ext_resource type="Script" path="res://scripts/world/WarBoard.gd" id="21_warboard"]
+[ext_resource type="Script" path="res://scripts/world/ForestPatch.gd" id="22_forest"]
+[ext_resource type="Script" path="res://scripts/world/ForestVisual.gd" id="23_forestvis"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
 sky_top_color = Color(0.29, 0.42, 0.58, 1)
@@ -80,6 +82,62 @@ pad_positions = Array[Vector3]([Vector3(0, 30, 600), Vector3(0, 30, -600), Vecto
 bridge_x = Array[float]([-650.0, -220.0, 220.0, 650.0])
 battle_floor_half = Vector2(450, 600)
 hill_start = 990.0
+
+[node name="Forests" type="Node3D" parent="World"]
+
+[node name="HomeFlank" type="Node3D" parent="World/Forests"]
+position = Vector3(-300, 0, 320)
+script = ExtResource("22_forest")
+radius = 55.0
+
+[node name="Trees" type="Node3D" parent="World/Forests/HomeFlank"]
+script = ExtResource("23_forestvis")
+seed_value = 11
+
+[node name="EnemyFlank" type="Node3D" parent="World/Forests"]
+position = Vector3(300, 0, -320)
+script = ExtResource("22_forest")
+radius = 55.0
+
+[node name="Trees" type="Node3D" parent="World/Forests/EnemyFlank"]
+script = ExtResource("23_forestvis")
+seed_value = 111
+
+[node name="HomeBridge" type="Node3D" parent="World/Forests"]
+position = Vector3(290, 0, 150)
+script = ExtResource("22_forest")
+radius = 50.0
+
+[node name="Trees" type="Node3D" parent="World/Forests/HomeBridge"]
+script = ExtResource("23_forestvis")
+seed_value = 23
+
+[node name="EnemyBridge" type="Node3D" parent="World/Forests"]
+position = Vector3(-290, 0, -150)
+script = ExtResource("22_forest")
+radius = 50.0
+
+[node name="Trees" type="Node3D" parent="World/Forests/EnemyBridge"]
+script = ExtResource("23_forestvis")
+seed_value = 123
+
+[node name="HomeOuter" type="Node3D" parent="World/Forests"]
+position = Vector3(680, 0, 160)
+script = ExtResource("22_forest")
+radius = 55.0
+
+[node name="Trees" type="Node3D" parent="World/Forests/HomeOuter"]
+script = ExtResource("23_forestvis")
+seed_value = 37
+
+[node name="EnemyOuter" type="Node3D" parent="World/Forests"]
+position = Vector3(-680, 0, -160)
+script = ExtResource("22_forest")
+radius = 55.0
+
+[node name="Trees" type="Node3D" parent="World/Forests/EnemyOuter"]
+script = ExtResource("23_forestvis")
+seed_value = 137
 
 [node name="TowerRig" type="Node3D" parent="World" unique_id=1059255933]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, 600)

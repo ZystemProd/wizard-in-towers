@@ -38,11 +38,13 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/CaptureTower.gd` | `Node3D` | A neutral mid-field tower: capture rules, owner flag and ring, where the player stands on arrival. |
 | `scripts/world/EnemyWizard.gd` | `Node3D` | The opponent: a telegraphed Fireball at your densest cluster every 8 s. |
 | `scripts/world/FireballProjectile.gd` | `Node3D` | The flying Fireball: arc, glow, smoke trail; calls back on arrival. |
+| `scripts/world/ForestPatch.gd` | `Node3D` | A circle of forest cover (group `forests`): `contains()`, `burn()`. Rules only; burned stays burned. |
+| `scripts/world/ForestVisual.gd` | `Node3D` | Child of a ForestPatch: MultiMesh placeholder trees on the terrain, 3 s burn, scorched end state. |
 | `scripts/world/EnemyCommander.gd` | `Node` | Orders enemy squads to the nearest tower the enemy does not hold yet; releases them to attack the ward when none is left. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
-| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport, fireball. Each loads `tests/cases/*_case.gd` at runtime. |
+| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport, fireball, forest. Each loads `tests/cases/*_case.gd` at runtime. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -63,6 +65,9 @@ Main                                    (Node3D)
 │   ├── Sun                             (DirectionalLight3D)  low, warm, backlit
 │   ├── Battlefield                     ← ProceduralTerrain.gd: 3 km square height field,
 │   │                                     trimesh collider on layer 1, water ribbon (no collider)
+│   ├── Forests                         six ForestPatch nodes, point-symmetric (Home*/Enemy*),
+│   │   └── HomeFlank … EnemyOuter        each with a ForestVisual child "Trees"; placed before
+│   │                                     TowerRig so WarBoard finds them when it builds its relief
 │   ├── TowerRig                        (Node3D)  at (0, 30, 600), on a 30 m hill
 │   │   ├── TowerShaft                  (MeshInstance3D) placeholder cylinder
 │   │   ├── Parapet                     ← TowerParapet.gd, floor surface at y = 60 of its rig (home rigs sit at y = 30 on a hill)
@@ -416,6 +421,42 @@ so the far river does not shimmer. Fresnel sky mix is capped at 0.28 and
 specular is off: the low sun once turned a stretch of plain water white from
 the tower. Keep the mesh winding facing up (terrain_test checks it).
 
+### Stealth forest (Milestone 2b)
+
+Six `ForestPatch` circles under `World/Forests`, in point-symmetric pairs
+(x, z) ↔ (−x, −z): `*Flank` at (∓300, ±320) r 55 beside the flank towers,
+`*Bridge` at (±290, ±150) r 50 by the inner bridges, `*Outer` at (±680, ±160)
+r 55 by the outer bridges. All clear of the 25 m capture circles, because
+hidden soldiers still count for `CaptureTower`.
+
+**Rules, all in `Unit.gd` ("Concealment" exports):** a soldier inside an
+unburned patch is hidden from the other side, re-checked every
+`concealment_interval` (0.2 s) rather than every frame. It is revealed while
+any living enemy is within `reveal_distance` (30 m), for `attack_reveal_time`
+(5 s) from the start of a swing or bow draw, and for good when its patch burns
+(re-checked at once on `forest_burned`, so the reveal lands with the
+Fireball). `unit_concealment_changed` fires only on a flip. A hidden ENEMY sets
+`visible = false` on the whole unit; friendly soldiers stay drawn.
+`_acquire_target` and `EnemyWizard` skip hidden targets; `EnemyCommander` reads
+only its own squads and towers. Since 30 m is inside `aggro_range` (45) and
+the archers' 25.5 m stand-off, close fights are always in the open; the
+forest decides who sees a squad coming, and who the wizard can aim at.
+
+**Fire:** every Fireball (both sides) calls `burn()` on each patch its blast
+circle reaches, before damage. Burning adds no damage. Burned stays burned.
+
+**Display:** `ForestVisual` (art) scatters cone and ball trees, three MultiMesh
+draws a patch, snapped with `ProceduralTerrain.height_at`, no colliders; on a
+burn, 3 s of glow and flame, then black trunks on a scorch disc. At 400 m a
+patch reads as one dark mass, greyed by the haze; raise `density` or darken
+the crowns if it needs more contrast. `WarBoard` draws each patch on the relief
+(read once when the relief is built) and chars it on `forest_burned`.
+`TacticalMap` draws forest discs on the paper map (not in overlay mode), drops
+hidden enemies from its blips, and rings your own all-hidden squads with a
+dashed line. `WarTableTokens` builds enemy tokens from visible soldiers only,
+so a hidden squad's token vanishes and a partly hidden one stands on the
+visible men.
+
 ### Fireball is a projectile
 
 `FireballProjectile` (built in code) flies from the caster to the target on
@@ -652,7 +693,15 @@ would sit under it.
 Deliberate stubs, not oversights:
 
 - **The map has no model yet** — its page floats. The book is modelled.
-- **The battlefield is empty landscape** — no castles, roads, trees or buildings.
+- **The battlefield is mostly empty landscape** — no castles, roads or buildings;
+  trees only in the six forest patches.
+- **Hidden enemies can still be found by pointing at them.** They keep their
+  collider, so the reticle ray hits them. Ignore hidden units in
+  `PlayerController`'s target ray if that turns out to give ambushes away.
+- **Nobody uses the forests on purpose.** The commanders do not send squads to
+  hide or avoid patches, and the enemy wizard never burns one to flush you
+  out; it just skips hidden targets. Own hidden squads are marked only by the
+  map's dashed ring (no `SquadToken.set_concealed()` seam yet).
 - **The hand is untextured and blocky** — flat skin colour on box fingers.
   PolyHaven has no skin textures, and a fabric map there would read as a glove.
 - **The book's texturing pays off less than it should.** At the game's viewing

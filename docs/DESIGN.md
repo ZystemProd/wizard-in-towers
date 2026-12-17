@@ -320,7 +320,7 @@ player's army, wherever the player stands.
 | 1 (parallel) | `interface` | Teleport, home key, cooldown, bounce-home, mana income in `PlayerController`. Tower icons with owner colour, capture progress and "you are here" on the map; double-click to request. "Tower lost" message. |
 | 2 | manager | Pads in `Battlefield.pad_positions`, three towers in `Main.tscn`, `qa`, merge, `SETUP.md`. |
 
-## Milestone 2b — stealth forest (rules agreed 2026-12-17, not built)
+## Milestone 2b — stealth forest (built 2026-12-17, awaiting playtest)
 
 Ground that hides an army, and fire as the answer to it (pillar 3). The
 first terrain feature to give a spell a second job: Fireball damages *and*
