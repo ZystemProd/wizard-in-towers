@@ -34,11 +34,12 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/SpellEffects.gd` | `Node3D` | Placeholder VFX + damage so the loop is playable today. |
 | `scripts/world/ShieldDome.gd` | `Node3D` | A cast Shield: a damage pool friendly units inside it draw on first. |
 | `scripts/world/TowerWard.gd` | `Node3D` | A tower's health. Units attack the enemy's; when one breaks the match ends. |
+| `scripts/world/CaptureTower.gd` | `Node3D` | A neutral mid-field tower: capture rules, owner flag and ring, where the player stands on arrival. |
 | `scripts/world/EnemyWizard.gd` | `Node3D` | The opponent: a telegraphed Fireball at your densest cluster every 8 s. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
-| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, map. Each loads `tests/cases/*_case.gd` at runtime. |
+| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, map, capture, teleport. Each loads `tests/cases/*_case.gd` at runtime. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -76,10 +77,15 @@ Main                                    (Node3D)
 │   ├── Projectiles                     (Node3D)  group "projectile_root"
 │   ├── UnitSpawner                     ← UnitSpawner.gd
 │   ├── SpellEffects                    ← SpellEffects.gd
-│   ├── EnemyTowerRig                   (Node3D) at (0, 0, −80): placeholder shaft + parapet
+│   ├── EnemyTowerRig                   (Node3D) at (0, 0, −200): placeholder shaft + parapet
 │   ├── FriendlyWard                    ← TowerWard.gd, team 0, at (0, 0, 200)
-│   ├── EnemyWard                       ← TowerWard.gd, team 1, at (0, 0, −80)
-│   └── EnemyWizard                     ← EnemyWizard.gd, at (0, 0, −80)
+│   ├── EnemyWard                       ← TowerWard.gd, team 1, at (0, 0, −200)
+│   ├── EnemyWizard                     ← EnemyWizard.gd, at (0, 0, −200)
+│   ├── SquadBanners                    ← SquadBanners.gd
+│   └── CaptureTowers                   (Node3D)
+│       ├── CentreTower                 ← CaptureTower.gd, at (0, 0, 0)
+│       ├── WestTower                   ← CaptureTower.gd, at (−150, 0, 70)
+│       └── EastTower                   ← CaptureTower.gd, at (150, 0, −70)
 └── UI                                  (CanvasLayer)
     └── HUD                             (Control) full rect, mouse_filter IGNORE
         ├── Reticle                     (Control) crosshair, mouse_filter IGNORE
@@ -216,6 +222,8 @@ If you would rather construct the tree yourself than inherit `Main.tscn`:
 | Shift + left click/drag | On the map | Add to the selection. |
 | Right click | On the map | Move the selection straight there, formation kept. |
 | Right drag | On the map | Draw a path; the selection walks along it in formation (`Unit.command_follow_path`, waypoints every ~4 m). With nothing selected, orders the squad under the press. |
+| Double-click a tower | On the map | Teleport to a capture tower your side holds, or your home tower. 4 s cooldown. |
+| H | Anywhere | Teleport back to your home tower. |
 | F | Anywhere | Raise or lower the spellbook. It starts lowered. |
 | Escape | Anywhere | Cancel the armed spell; press again to free the cursor. |
 | Middle mouse (hold) | — | Head-look, if enabled on `Player`. |
@@ -397,6 +405,47 @@ To change where the armies muster, edit `friendly_muster` / `enemy_muster` on
 enemy ward and meet in the middle. Measured headless with no player input: first
 contact at ~25 s, the enemy wins at ~3 min 50 s.
 
+### Capture towers and teleporting (Milestone 2a)
+
+Three neutral `CaptureTower`s stand between the home towers, point-symmetric
+so neither side is favoured: Centre (0, 0, 0) on the river, West (−150, 0, 70)
+nearer the player, East (150, 0, −70) nearer the enemy. Each also has an entry
+in `Battlefield.pad_positions`, which flattens the ground under it — at the
+centre that dries a ford through the river channel. The tower builds its own
+placeholder 64 m shaft (sunk 4 m), a `TowerParapet` at 60 m, a 25 m ground ring
+in the owner's colour, and a flag that climbs its pole with capture progress.
+It has no collider: units walk in straight lines and would snag on one.
+
+**Capture**, each physics frame in `CaptureTower.advance()`: living soldiers of
+one team alone in the circle push it toward that team. One soldier takes
+`capture_time` (15 s) on a neutral tower; each extra adds 50%, capped at
+double, so a 3-man squad takes 7.5 s. An enemy-held tower drains to neutral
+first. Both teams inside freezes it; nobody inside lets it drift back to its
+holder (or to empty) over `decay_time` (30 s). Each change of hands emits
+`tower_owner_changed` once. State for readers: `owner_team`, `capture_team`
+(−1 when empty, the owner when held) and `capture_amount` 0–1 toward
+`capture_team`.
+
+**Teleporting** belongs to `PlayerController`. The map only emits
+`teleport_requested(tower)` (null = home) on a double-click; the controller
+checks ownership and the 4 s cooldown, moves the `Player` node to
+`tower.stand_transform()` (62.2 m up, 3.6 m toward `look_target`, facing it —
+for the home tower that reproduces the authored pose exactly), cancels a
+prepared spell, fades for 0.3 s and emits `player_teleported`. If the tower
+under the player changes hands it sends them home at once, without starting
+the cooldown. Each tower held adds `mana_per_held_tower` (1.5/s) to regen.
+The double-click is timed in `TacticalMap` itself (400 ms), because the
+engine's flag does not reliably survive the push into a SubViewport.
+
+Short player notices ("Tower lost", "cooldown 3 s") ride on
+`cast_failed(null, text)`: `MatchHud` shows the null-spell ones under the ward
+bars, and the spellbook's status line shows them too. A dedicated notice
+signal would be cleaner when there are more of them.
+
+Verified with a temporary probe in the real scene: all three towers stand on
+ground height 0.0, a teleport to West lands exactly on its `stand_transform()`,
+and losing West puts the player back at (0, 62.2, 196.4).
+
 ---
 
 ## 8. Assets to generate in Blender
@@ -522,11 +571,13 @@ Deliberate stubs, not oversights:
   simulated, which is deliberate — see the header of `Arrow.gd`. Roll for a miss
   at the moment of firing when you want one.
 - **The enemy tower is a copy of yours.** Same placeholder shaft and parapet at
-  `(0, 0, −80)`. It needs its own silhouette.
+  `(0, 0, −200)`. It needs its own silhouette.
 - **The enemy wizard only throws Fireball**, every 8 s at the densest friendly
   cluster, and never shields or sends reinforcements. Left alone, its fireballs
   win the opening fight and the enemy breaks your ward in about two minutes
   (measured headless, no player input) — the player is meant to answer them.
+- **The enemy ignores the capture towers.** Its soldiers take the centre one only
+  if their march happens to stop on it, and the enemy wizard never teleports.
 - **The ward bars are screen-space**, not diegetic. Fine until the HUD gets art.
 - **There is no formation or facing discipline.** Two lines that charge each
   other pass straight through and keep chasing. Units also do not collide with

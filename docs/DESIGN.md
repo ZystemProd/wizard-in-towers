@@ -232,7 +232,7 @@ Technical caution: terrain spells should switch between pre-built states, not
 deform a live heightmap — new colliders need a physics frame before raycasts
 see them.
 
-## Milestone 2a — capturable towers (in progress)
+## Milestone 2a — capturable towers (built 2026-12-17, awaiting playtest)
 
 First slice of the Milestone 2 sketch: neutral towers a squad can take, and a
 wizard who can teleport to the ones their side holds. Cards and terrain

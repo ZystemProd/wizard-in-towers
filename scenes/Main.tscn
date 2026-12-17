@@ -16,6 +16,7 @@
 [ext_resource type="Script" path="res://scripts/world/TowerWard.gd" id="14_ward"]
 [ext_resource type="Script" path="res://scripts/world/EnemyWizard.gd" id="15_wizard"]
 [ext_resource type="Script" path="res://scripts/ui/MatchHud.gd" id="16_hud"]
+[ext_resource type="Script" uid="uid://duvanq34wfm0l" path="res://scripts/world/CaptureTower.gd" id="18_capture"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
 sky_top_color = Color(0.29, 0.42, 0.58, 1)
@@ -71,6 +72,7 @@ directional_shadow_max_distance = 700.0
 
 [node name="Battlefield" type="Node3D" parent="World" unique_id=2112965478]
 script = ExtResource("9_terrain")
+pad_positions = Array[Vector3]([Vector3(0, 0, 200), Vector3(0, 0, -200), Vector3(0, 0, 0), Vector3(-150, 0, 70), Vector3(150, 0, -70)])
 
 [node name="TowerRig" type="Node3D" parent="World" unique_id=1059255933]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 200)
@@ -195,6 +197,23 @@ script = ExtResource("15_wizard")
 
 [node name="SquadBanners" type="Node3D" parent="World"]
 script = ExtResource("17_banners")
+
+[node name="CaptureTowers" type="Node3D" parent="World"]
+
+[node name="CentreTower" type="Node3D" parent="World/CaptureTowers"]
+position = Vector3(0, 0, 0)
+script = ExtResource("18_capture")
+display_name = "Centre"
+
+[node name="WestTower" type="Node3D" parent="World/CaptureTowers"]
+position = Vector3(-150, 0, 70)
+script = ExtResource("18_capture")
+display_name = "West"
+
+[node name="EastTower" type="Node3D" parent="World/CaptureTowers"]
+position = Vector3(150, 0, -70)
+script = ExtResource("18_capture")
+display_name = "East"
 
 [node name="UI" type="CanvasLayer" parent="." unique_id=1264063133]
 
