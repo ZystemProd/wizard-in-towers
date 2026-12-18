@@ -29,6 +29,14 @@ var _player: Node
 var _tray: Array = []
 var _held: Figurine = null
 var _held_id: StringName = &""
+## World position of the summon point the carried figurine is snapped to, and
+## whether there is one (no Summoner in the scene: it follows the cursor instead).
+var _snap_world: Vector3 = Vector3.ZERO
+var _has_snap: bool = false
+## Glowing ring on the board at the snap point, and the faint line to the cursor.
+var _ring: MeshInstance3D = null
+var _line: MeshInstance3D = null
+var _line_mesh: ImmediateMesh = null
 ## Paid summons still on their way: { "id", "node": Figurine, "delay", "age" }.
 var _ghosts: Array = []
 
@@ -111,6 +119,11 @@ func cancel_hold() -> void:
 	_held.queue_free()
 	_held = null
 	_held_id = &""
+	_has_snap = false
+	if _ring != null:
+		_ring.visible = false
+	if _line != null:
+		_line.visible = false
 
 
 # -----------------------------------------------------------------------------
@@ -193,14 +206,89 @@ func _pick_up(slot: int, screen: Vector2) -> void:
 	_move_held(screen)
 
 
-## The copy follows the cursor on the board's flat base plane. Over the board it
-## stands on the relief; off it, on the plane, so it never jumps while dragging
-## out to the tray.
+## The copy snaps to the nearest of the player's summon points (the home muster
+## and a point beside each tower held) and stands there on the relief, with a ring
+## under it and a faint line back to the cursor. Off the board it still snaps to
+## the nearest point, so the figurine never hangs in the air while dragging out.
 func _move_held(screen: Vector2) -> void:
 	var uv = _uv_at(screen)
 	if uv == null:
 		return
-	_held.position = _board.uv_to_local(uv as Vector2)
+	var cursor_uv := uv as Vector2
+	var snap = snap_point(cursor_uv)
+	var at_uv := cursor_uv
+	if snap != null:
+		_snap_world = snap as Vector3
+		_has_snap = true
+		at_uv = _board.world_to_uv(_snap_world)
+	else:
+		_has_snap = false
+	_held.position = _board.uv_to_local(at_uv)
+	_show_snap_marker(_board.uv_to_local(cursor_uv), _held.position, _has_snap)
+
+
+## The player's summon point nearest to a board uv (flat distance on the ground),
+## as a world Vector3, or null when there is no Summoner to ask. Public so tests
+## and the drop use the same answer.
+func snap_point(uv: Vector2) -> Variant:
+	var summoner := _summoner()
+	if summoner == null:
+		return null
+	var bounds := _board.world_bounds
+	var ground := Vector2(bounds.position.x + uv.x * bounds.size.x,
+			bounds.position.y + uv.y * bounds.size.y)
+	var best: Variant = null
+	var best_distance := INF
+	for point in summoner.summon_points(FRIENDLY_TEAM):
+		var position: Vector3 = point["position"]
+		var distance := Vector2(position.x, position.z).distance_squared_to(ground)
+		if distance < best_distance:
+			best_distance = distance
+			best = position
+	return best
+
+
+## The ring and the line live on the token root so they share the board's space.
+func _show_snap_marker(cursor_local: Vector3, snap_local: Vector3, snapped: bool) -> void:
+	if _ring == null:
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.016
+		torus.outer_radius = 0.020
+		torus.rings = 24
+		torus.ring_segments = 6
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color(0.35, 0.65, 1.0)
+		material.emission_enabled = true
+		material.emission = Color(0.35, 0.65, 1.0)
+		material.emission_energy_multiplier = 2.0
+		_ring = MeshInstance3D.new()
+		_ring.name = "SnapRing"
+		_ring.mesh = torus
+		_ring.material_override = material
+		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_board.get_token_root().add_child(_ring)
+		_line_mesh = ImmediateMesh.new()
+		var line_material := StandardMaterial3D.new()
+		line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		line_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		line_material.albedo_color = Color(0.35, 0.65, 1.0, 0.35)
+		_line = MeshInstance3D.new()
+		_line.name = "SnapLine"
+		_line.mesh = _line_mesh
+		_line.material_override = line_material
+		_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_board.get_token_root().add_child(_line)
+	_ring.visible = snapped
+	_ring.position = snap_local + Vector3(0.0, 0.002, 0.0)
+	_line.visible = snapped
+	_line_mesh.clear_surfaces()
+	if snapped:
+		var lift := Vector3(0.0, 0.003, 0.0)
+		_line_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+		_line_mesh.surface_add_vertex(cursor_local + lift)
+		_line_mesh.surface_add_vertex(snap_local + lift)
+		_line_mesh.surface_end()
 
 
 func _uv_at(screen: Vector2) -> Variant:
@@ -210,6 +298,8 @@ func _uv_at(screen: Vector2) -> Variant:
 	return _board.ray_to_uv(camera.project_ray_origin(screen), camera.project_ray_normal(screen))
 
 
+## Releasing anywhere over the board asks for a summon at the snapped point.
+## Off the board, or with no point to snap to, it is a cancel.
 func _drop(screen: Vector2) -> void:
 	var id := _held_id
 	var uv = _uv_at(screen)
@@ -219,7 +309,9 @@ func _drop(screen: Vector2) -> void:
 	var at := uv as Vector2
 	if at.x < 0.0 or at.x > 1.0 or at.y < 0.0 or at.y > 1.0:
 		return
-	GameEvents.summon_requested.emit(id, uv_to_world(at))
+	# Recomputed at the release point, so a drop with no motion before it is right.
+	var snap = snap_point(at)
+	GameEvents.summon_requested.emit(id, snap if snap != null else uv_to_world(at))
 
 
 ## Board uv -> a world point on the ground. The same linear mapping as
