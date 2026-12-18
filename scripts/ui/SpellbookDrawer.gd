@@ -34,6 +34,12 @@ extends Control
 @export_range(0.0, 1.0, 0.01) var min_match_score: float = 0.80
 ## Seconds the finished stroke lingers on the page before fading away.
 @export var linger_time: float = 1.2
+## Seconds of the "rune took" snap: the stroke flashes in the spell's colour,
+## pulls toward a clean line and the page glows. Purely visual; the next stroke
+## can start at once and cancels it.
+@export var snap_time: float = 0.25
+## Seconds of the softer fizzle on a rejected stroke.
+@export var fizzle_time: float = 0.3
 
 @export_group("Appearance")
 ## Parchment. The page is lit by the scene, so keep it bright enough to read
@@ -62,6 +68,11 @@ var _matched: SpellData = null
 var _last_score: float = 0.0
 var _status: String = "Draw a rune"
 var _prepared: SpellData = null
+## Seconds left of the snap / fizzle animation, and the clean version of the
+## stroke the snap settles toward.
+var _snap_left: float = 0.0
+var _fizzle_left: float = 0.0
+var _clean_stroke: PackedVector2Array = PackedVector2Array()
 
 
 func _ready() -> void:
@@ -74,6 +85,10 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _snap_left > 0.0 or _fizzle_left > 0.0:
+		_snap_left = maxf(0.0, _snap_left - delta)
+		_fizzle_left = maxf(0.0, _fizzle_left - delta)
+		queue_redraw()
 	if _linger_remaining <= 0.0:
 		return
 	_linger_remaining -= delta
@@ -126,6 +141,8 @@ func _begin_stroke(at: Vector2) -> void:
 	_matched = null
 	_linger_remaining = 0.0
 	_stroke = PackedVector2Array([at])
+	_snap_left = 0.0
+	_fizzle_left = 0.0
 	_status = "..."
 	GameEvents.gesture_started.emit()
 	queue_redraw()
@@ -161,6 +178,8 @@ func _end_stroke() -> void:
 	_matched = spell
 	_linger_remaining = linger_time
 	_status = "%s (%d%%)" % [spell.display_name, roundi(_last_score * 100.0)]
+	_snap_left = snap_time
+	_clean_stroke = _smooth(_stroke, 9)
 	GameEvents.gesture_recognized.emit(spell, _last_score)
 	queue_redraw()
 
@@ -169,6 +188,8 @@ func _reject(score: float, reason: String) -> void:
 	_last_score = score
 	_matched = null
 	_linger_remaining = linger_time * 0.5
+	if reason != "too short":
+		_fizzle_left = fizzle_time
 	_status = "%s (%d%%)" % [reason, roundi(score * 100.0)]
 	GameEvents.gesture_rejected.emit(score)
 	queue_redraw()
@@ -214,6 +235,7 @@ func _draw() -> void:
 	if show_rune_previews:
 		_draw_rune_previews(Rect2(Vector2.ZERO, Vector2(size.x, runes_height)))
 
+	_draw_feedback_glow(page)
 	_draw_ink()
 	_draw_status(Vector2(12.0, runes_height + 20.0))
 
@@ -228,11 +250,32 @@ func _draw_ink() -> void:
 
 	var colour := ink_color if _matched == null else _matched.color
 	colour.a *= alpha
-	draw_polyline(_stroke, colour, ink_width, true)
+	var points := _stroke
+	var width := ink_width
+	if _snap_left > 0.0 and _clean_stroke.size() == _stroke.size():
+		# t runs 0 -> 1 over the snap. The stroke eases onto its smoothed form
+		# and the line swells then settles, which reads as a click into place.
+		var t := 1.0 - _snap_left / maxf(snap_time, 0.001)
+		var settle := 1.0 - pow(1.0 - t, 3.0)
+		points = PackedVector2Array()
+		for i in _stroke.size():
+			points.append(_stroke[i].lerp(_clean_stroke[i], settle))
+		width = ink_width * (1.0 + 1.2 * sin(t * PI))
+		draw_polyline(points, Color(colour, 0.35 * (1.0 - t)), width * 3.0, true)
+		colour = colour.lightened(0.35 * (1.0 - t))
+	elif _fizzle_left > 0.0 and not _stroke.is_empty():
+		# A rejected stroke shivers and drains to grey-red, then lingers as usual.
+		var t := 1.0 - _fizzle_left / maxf(fizzle_time, 0.001)
+		colour = colour.lerp(Color(0.55, 0.25, 0.22, colour.a), 0.6)
+		points = PackedVector2Array()
+		var amp := 3.0 * (1.0 - t)
+		for i in _stroke.size():
+			points.append(_stroke[i] + Vector2(sin(t * 60.0 + i * 0.7) * amp, 0.0))
+	draw_polyline(points, colour, width, true)
 
 	# Mark the start of the stroke, which makes stroke-order mistakes obvious
 	# on gestures where direction matters (the zigzag, for instance).
-	draw_circle(_stroke[0], ink_width * 0.9, Color(colour, colour.a * 0.7))
+	draw_circle(points[0], ink_width * 0.9, Color(colour, colour.a * 0.7))
 
 
 func _draw_status(at: Vector2) -> void:
@@ -279,3 +322,33 @@ func _draw_rune_previews(area: Rect2) -> void:
 				label = "%.1fs" % spell.cooldown_remaining
 			draw_string(font, cell.position + Vector2(4.0, cell.size.y - 2.0), label,
 					HORIZONTAL_ALIGNMENT_CENTER, cell.size.x - 8.0, font_size, tint)
+
+
+## A brief tint across the page: the spell's colour on a snap, muted red on a
+## fizzle. Drawn under the ink so the stroke stays readable.
+func _draw_feedback_glow(page: Rect2) -> void:
+	if _snap_left > 0.0 and _matched != null:
+		var k := _snap_left / maxf(snap_time, 0.001)
+		draw_rect(page, Color(_matched.color, 0.28 * k), true)
+		draw_rect(page.grow(-1.0), Color(_matched.color, 0.9 * k), false, 5.0)
+	elif _fizzle_left > 0.0:
+		var k := _fizzle_left / maxf(fizzle_time, 0.001)
+		draw_rect(page, Color(0.45, 0.2, 0.18, 0.16 * k), true)
+
+
+## Moving average with the endpoints pinned, so the stroke keeps its extent.
+static func _smooth(points: PackedVector2Array, window: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := points.size()
+	var half := window / 2
+	for i in n:
+		var lo := maxi(0, i - half)
+		var hi := mini(n - 1, i + half)
+		var sum := Vector2.ZERO
+		for j in range(lo, hi + 1):
+			sum += points[j]
+		out.append(sum / float(hi - lo + 1))
+	if n > 0:
+		out[0] = points[0]
+		out[n - 1] = points[n - 1]
+	return out
