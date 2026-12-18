@@ -49,6 +49,7 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/ManaPool.gd` | `Node` | The enemy's mana: regen, tower income, a reserve for its Fireball. |
 | `scripts/world/Figurine.gd` | `Node3D` | A procedural miniature (footman / archer) for the war-table tray and squad tokens. |
 | `scripts/world/SummonFx.gd` | `Node3D` | Rune circle, light column and burst where a summoned squad appears. |
+| `scripts/ui/WarTableSummoning.gd` | `Node` | The war-table figurine tray: availability, pick up, drag, drop to summon, ghosts. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
 | `scripts/ui/ImpactPopups.gd` | `Control` | "×N" / "−N" result popups at Fireball impacts. Created in code by PlayerController. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
@@ -316,6 +317,21 @@ pieces tinted by owner (updated on `tower_owner_changed`), and one
   `relief_height` (2.5 cm). Tune with `relief_reference` / `relief_exaggeration`.
   The relief builds a frame or more after `_ready`; `height_at_uv()` is 0 until
   then.
+- **Summoning tray.** `scripts/ui/WarTableSummoning.gd`, created by the
+  controller and offered table input before the board, puts one `Figurine`
+  per `FigurineLibrary` entry in the tray and refreshes availability every
+  frame (mana, `Summoner.refusal`, cooldown sweep). The tray has no collider:
+  it hit-tests the mouse ray against each slot with `pick_radius()`. Press on
+  a figurine to pick it up (allowed even when unavailable, shown dimmed); a
+  glowing copy follows the cursor on the relief; release on the board emits
+  `summon_requested` with the drop mapped through `WarBoard.world_bounds`
+  plus a terrain ray. Release off the board, Escape, right click or leaving
+  the table cancels. `PlayerController._on_summon_requested` checks the
+  refusal first, then mana, so a refused drop costs nothing, and shows the
+  reason ("not enough mana", "squad cap 5/5", "cooldown 4 s") through
+  `cast_failed(null, …)`. A dimmed ghost stands at the drop until
+  `squad_summoned` (or the delay plus 2 s). Tokens wear figures: summoned
+  squads their figurine, opening squads by role.
 - **Seams.** `WarBoard` and `SquadToken` carry a CONTRACT comment: art owns the
   look, interface calls only those public functions. `WarBoard` uses
   `GameEvents`, so headless `--script` tests cannot name it.
