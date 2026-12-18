@@ -388,7 +388,7 @@ reshapes the field, and the field stays changed.
 | 2 | manager | Place the mirrored patches in `Main.tscn`, run `qa`, merge, update `SETUP.md`. |
 | 3 | you | Play it: is ambush fun, and is burning a forest worth the cover you lose? |
 
-## Feedback pass 1 — Fireball feel (built 2026-12-18, awaiting playtest)
+## Feedback pass 1 — Fireball feel (built 2026-12-18; playtest: flight good, impact and sound "fine, looks okay" after two revisions)
 
 From a talk with the player about feedback and game feel (prompted by the
 Unite Copenhagen talk "How to design with feedback and game feel in mind").
