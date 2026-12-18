@@ -467,7 +467,9 @@ collection of figurines you can field grows with the towers you hold.
 - **Where figurines come from — both:** a small **pre-match loadout** (the army
   you could field), plus **bonus figurines unlocked by towers you hold**,
   themed by their terrain (a forest tower gives stealthy units, a river tower
-  swimmers). Lose the tower, lose the figurine.
+  swimmers). Lose the tower, lose the figurine: you can summon no more of
+  that type, but **squads already summoned from it stay** (decided
+  2026-12-18).
 - Summoning must be **quick** so it does not pull focus from drawing runes
   (pillar 1).
 
@@ -499,7 +501,8 @@ collection of figurines you can field grows with the towers you hold.
 3. **Units: just Footmen and Archers** in the first build. No tower bonus
    figurines and no loadout picker yet. Unlocks come in a later step, once
    the loop plays well. Keep the data shaped so a figurine can name a tower
-   that unlocks it.
+   that unlocks it. Losing that tower only stops new summons of it; its
+   squads on the field stay.
 4. **Squad cap: 5 living squads a side.** A squad counts until its last
    soldier dies. A figurine greys out at the cap.
 5. **Look: procedural figurines.** `art` builds a sword-bearer and a bowman
