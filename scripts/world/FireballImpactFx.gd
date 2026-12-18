@@ -51,20 +51,21 @@ extends Node3D
 @export_range(0.0, 1.0) var scorch_opacity: float = 0.85
 
 @export_group("Audio")
-## Boom gain in dB. Keep at or below 0: the sample is normalised and gain
-## above that clipped. Audibility at 400+ m comes from unit_size.
+## Impact gain in dB. Keep at or below 0: the samples are normalised to 0.7 of
+## full scale. Audibility far away comes from the logarithmic falloff.
 @export var boom_volume_db: float = 0.0
-## Metres at which the boom has fallen to half amplitude (inverse falloff).
-@export var boom_unit_size: float = 700.0
+## Metres at which a blast is at full level; beyond it the level falls 6 dB per
+## doubling (logarithmic). 120 m keeps a 1 km blast about -18 dB: far but audible.
+@export var boom_unit_size: float = 120.0
 @export var boom_max_distance: float = 3500.0
-## Speed-of-sound lag is distance / this, capped at max_sound_delay. Kept far
-## below real so the boom still answers the flash.
-@export var sound_delay_per_metre: float = 1500.0
-@export var max_sound_delay: float = 0.4
+## Speed of sound for the delay between flash and boom, and the cap on it. Real
+## speed (343 m/s) is 3 s at 1 km; the cap keeps far blasts from feeling
+## disconnected.
+@export var speed_of_sound: float = 343.0
+@export var max_sound_delay: float = 0.8
 @export var whoosh_volume_db: float = 0.0
 
 const FALLBACK_RADIUS: float = 6.0
-const SAMPLE_RATE: int = 22050
 
 var _scorches: Array[MeshInstance3D] = []
 var _scorch_textures: Array[Texture2D] = []
@@ -73,8 +74,6 @@ var _fire_material: ShaderMaterial
 var _smoke_material: ShaderMaterial
 var _dust_material: ShaderMaterial
 var _glow_texture: Texture2D
-var _booms: Dictionary = {}
-var _whoosh: AudioStreamWAV
 var _rng := RandomNumberGenerator.new()
 
 
@@ -85,8 +84,17 @@ func _ready() -> void:
 	_build_puff_assets()
 	_glow_texture = _radial_texture([0.0, 0.5, 1.0],
 			[Color(1, 1, 1, 1), Color(1, 1, 1, 0.5), Color(1, 1, 1, 0)])
+	if DisplayServer.get_name() != "headless":
+		_warm_sounds.call_deferred()
 	GameEvents.fireball_detonated.connect(_on_detonated)
 	GameEvents.spell_cast.connect(_on_spell_cast)
+
+
+## Renders the sound variants one per frame so no frame hitches on first use.
+func _warm_sounds() -> void:
+	for step in FireballSound.warm_steps():
+		await get_tree().process_frame
+		step.call()
 
 
 # --- Events ------------------------------------------------------------------
@@ -94,10 +102,8 @@ func _ready() -> void:
 func _on_spell_cast(spell: SpellData, _target: Vector3, _collider: Node) -> void:
 	if spell == null or spell.id != SpellLibrary.FIREBALL:
 		return
-	if _whoosh == null:
-		_whoosh = _make_whoosh()
 	var player := AudioStreamPlayer.new()
-	player.stream = _whoosh
+	player.stream = FireballSound.cast()
 	player.volume_db = whoosh_volume_db
 	add_child(player)
 	player.finished.connect(player.queue_free)
@@ -126,7 +132,7 @@ func _on_detonated(pos: Vector3, radius: float, _team: int, hits: int, kills: in
 	_spawn_boom(root, ground, kills, s)
 	_spawn_scorch(ground, radius * s, terrain)
 
-	# Longest thing in the root is the smoke (~6 s) or a delayed boom.
+	# Longest thing in the root is the smoke (~9 s) or a delayed boom.
 	get_tree().create_timer(12.0).timeout.connect(root.queue_free)
 
 
@@ -303,28 +309,28 @@ func _spawn_scorch(ground: Vector3, r: float, terrain: ProceduralTerrain) -> voi
 			old.queue_free()
 
 
-func _spawn_boom(root: Node3D, ground: Vector3, kills: int, s: float) -> void:
-	var tier := clampi(kills, 0, 2)
-	if not _booms.has(tier):
-		_booms[tier] = _make_boom(tier)
+func _spawn_boom(root: Node3D, ground: Vector3, _kills: int, s: float) -> void:
+	var distance := 0.0
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		distance = cam.global_position.distance_to(ground)
+	var band := FireballSound.band_for(distance)
 	var player := AudioStreamPlayer3D.new()
-	player.stream = _booms[tier]
-	# Loudness comes from the wide unit_size, not gain: the sample is
-	# normalised to 0.7 full scale and boosting past 0 dB clipped it.
+	player.stream = FireballSound.impact(_rng.randi() % FireballSound.VARIANTS, band)
+	player.pitch_scale = _rng.randf_range(0.95, 1.05)
 	player.volume_db = boom_volume_db + minf((s - 1.0) * 3.0, 2.0)
 	player.unit_size = boom_unit_size
 	player.max_distance = boom_max_distance
-	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
 	player.max_db = 0.0
-	# Distance low-pass would muffle exactly the rumble that should carry.
-	player.attenuation_filter_cutoff_hz = 20500.0
+	# The far and mid renders are already dark; this adds a little air
+	# absorption on top without touching the rumble.
+	player.attenuation_filter_cutoff_hz = 6000.0
+	player.attenuation_filter_db = -12.0
 	player.position.y = 2.0
 	root.add_child(player)
 
-	var delay := 0.0
-	var cam := get_viewport().get_camera_3d()
-	if cam != null:
-		delay = minf(cam.global_position.distance_to(ground) / sound_delay_per_metre, max_sound_delay)
+	var delay := minf(distance / speed_of_sound, max_sound_delay)
 	if delay > 0.02:
 		get_tree().create_timer(delay).timeout.connect(player.play)
 	else:
@@ -364,94 +370,6 @@ func _radial_texture(offsets: Array, colours: Array) -> GradientTexture2D:
 	t.width = 128
 	t.height = 128
 	return t
-
-
-# --- Synthesised sound -------------------------------------------------------
-
-## Rounded low thump over a warm rumble tail. The noise is low-passed hard (no
-## hiss), the attack is a ~12 ms fade-in (no click), and the result is
-## normalised to 0.7 of full scale so it cannot clip. `tier` 0 is a miss, 2 a
-## blast that killed several.
-func _make_boom(tier: int) -> AudioStreamWAV:
-	var length := 2.2 + 0.7 * tier
-	var n := int(length * SAMPLE_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1234 + tier
-	var l1 := 0.0
-	var l2 := 0.0
-	var l3 := 0.0
-	var phase := 0.0
-	var peak := 0.0001
-	for i in n:
-		var t := float(i) / SAMPLE_RATE
-		var fade_in := smoothstep(0.0, 0.012, t)
-		# Three cascaded one-pole low-passes: steep roll-off, a dull warm roar.
-		var cutoff := lerpf(0.07, 0.012, clampf(t / 1.2, 0.0, 1.0))
-		var white := rng.randf_range(-1.0, 1.0)
-		l1 += (white - l1) * cutoff
-		l2 += (l1 - l2) * cutoff
-		l3 += (l2 - l3) * cutoff
-		var rumble := l3 * 9.0 * exp(-t * (1.7 - 0.25 * tier))
-		var freq := 34.0 + 46.0 * exp(-t * 6.0)
-		phase += TAU * freq / SAMPLE_RATE
-		var thump := sin(phase) * exp(-t * 2.6)
-		var v := (rumble * 0.7 + thump * 0.8) * fade_in
-		# Soft saturation rounds peaks instead of clipping them.
-		v = tanh(v)
-		buf[i] = v
-		peak = maxf(peak, absf(v))
-	# Fade the last 150 ms so the tail never ends on a step.
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	var tail := int(0.15 * SAMPLE_RATE)
-	for i in n:
-		var g := 0.7 / peak
-		if i > n - tail:
-			g *= float(n - i) / tail
-		data.encode_s16(i * 2, int(clampf(buf[i] * g, -1.0, 1.0) * 32767.0))
-	return _wav(data)
-
-
-## Soft air rush for the cast: low-passed noise, slow swell, no sharp edge.
-func _make_whoosh() -> AudioStreamWAV:
-	var length := 0.6
-	var n := int(length * SAMPLE_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 99
-	var l1 := 0.0
-	var l2 := 0.0
-	var l3 := 0.0
-	var peak := 0.0001
-	for i in n:
-		var k := float(i) / n
-		var cutoff := lerpf(0.03, 0.14, sin(k * PI))
-		var white := rng.randf_range(-1.0, 1.0)
-		l1 += (white - l1) * cutoff
-		l2 += (l1 - l2) * cutoff
-		l3 += (l2 - l3) * cutoff
-		# Swell in over ~120 ms, ease out: smooth at both ends.
-		var env := smoothstep(0.0, 0.2, k) * pow(1.0 - k, 1.4)
-		var v := l3 * env
-		buf[i] = v
-		peak = maxf(peak, absf(v))
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	for i in n:
-		data.encode_s16(i * 2, int(buf[i] / peak * 0.5 * 32767.0))
-	return _wav(data)
-
-
-func _wav(data: PackedByteArray) -> AudioStreamWAV:
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = SAMPLE_RATE
-	w.stereo = false
-	w.data = data
-	return w
 
 
 ## Lobed, noisy-edged soft blob drawn into an Image. `lobes` sets how uneven the
