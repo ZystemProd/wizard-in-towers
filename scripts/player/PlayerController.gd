@@ -160,6 +160,7 @@ var _table_grabbed: bool = false
 var _table_last_position: Vector2 = Vector2.ZERO
 var _table_viewport: SubViewport = null
 var _tokens: WarTableTokens = null
+var _summoning: WarTableSummoning = null
 var _view_tween: Tween = null
 ## Head angles from before the table was focused, restored on leaving.
 var _pre_table_yaw: float = 0.0
@@ -213,6 +214,7 @@ func _ready() -> void:
 	_home_transform = global_transform
 	_build_fade()
 	GameEvents.teleport_requested.connect(_on_teleport_requested)
+	GameEvents.summon_requested.connect(_on_summon_requested)
 	GameEvents.tower_owner_changed.connect(_on_tower_owner_changed)
 	GameEvents.match_ended.connect(func(_winner: int) -> void: _match_over = true)
 
@@ -250,7 +252,7 @@ func _process(delta: float) -> void:
 func _update_focus() -> void:
 	var next := Focus.WORLD
 	if _table_focused:
-		if _table_grabbed or _board_under_cursor():
+		if _table_grabbed or _carrying_figurine() or _board_under_cursor():
 			next = Focus.MAP
 	else:
 		var surface := _grabbed_surface
@@ -352,8 +354,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 		match key.keycode:
 			KEY_ESCAPE:
-				# First press drops an armed spell, second frees the cursor.
-				if prepared_spell != null:
+				# First press puts down a carried figurine, then an armed spell,
+				# and only then frees the cursor.
+				if _carrying_figurine():
+					_summoning.cancel_hold()
+				elif prepared_spell != null:
 					clear_prepared_spell()
 				else:
 					_cursor_released = not _cursor_released
@@ -427,6 +432,11 @@ func _route_surface_input(event: InputEvent) -> bool:
 func _route_table_input(event: InputEvent) -> bool:
 	if _table_viewport == null:
 		return false
+	# The figurine tray and a carried figurine come first: the tray is off the
+	# board's collider, and a carried figurine owns the mouse until it is dropped.
+	# A press already grabbed by the board keeps its drag.
+	if _summoning != null and not _table_grabbed and _summoning.handle_input(event):
+		return true
 	var button := event as InputEventMouseButton
 	if button != null:
 		var routable := button.button_index == MOUSE_BUTTON_LEFT \
@@ -487,6 +497,10 @@ func _setup_war_table() -> void:
 	_tokens.name = "WarTableTokens"
 	_tokens.setup(war_board, tactical_map)
 	add_child(_tokens)
+	_summoning = WarTableSummoning.new()
+	_summoning.name = "WarTableSummoning"
+	_summoning.setup(war_board, self)
+	add_child(_summoning)
 
 
 # -----------------------------------------------------------------------------
@@ -501,6 +515,11 @@ func toggle_spellbook() -> void:
 func toggle_table() -> void:
 	if war_board != null:
 		set_table_focused(not _table_focused)
+
+
+## True while a figurine is being carried over the table.
+func _carrying_figurine() -> bool:
+	return _summoning != null and _summoning.is_holding()
 
 
 func is_table_focused() -> bool:
@@ -597,6 +616,8 @@ func _enter_table() -> void:
 ## battlefield the player was looking at, and a book held over a view of the
 ## table's own relief would be a dead end.
 func _leave_table() -> void:
+	if _summoning != null:
+		_summoning.cancel_hold()
 	_table_focused = false
 	_table_grabbed = false
 	_tween_view(_pre_table_pitch, _pre_table_yaw, _rest_fov)
@@ -826,6 +847,30 @@ func teleport_cooldown_remaining() -> float:
 ## match HUD both show the text.
 func _refuse(reason: String) -> void:
 	GameEvents.cast_failed.emit(null, reason)
+
+
+## The player dropped a figurine on the war table: check the Summoner's rules
+## (cap, cooldown), then the purse, pay, and start the summon. Mana is spent only
+## after Summoner.refusal() is clear, so a refused summon never costs anything.
+func _on_summon_requested(figurine_id: StringName, destination: Vector3) -> void:
+	if _match_over or TowerWard.match_is_over(get_tree()):
+		return
+	var figurine := FigurineLibrary.get_figurine(figurine_id)
+	var summoner := get_tree().get_first_node_in_group(Summoner.GROUP) as Summoner
+	if figurine == null or summoner == null:
+		_refuse("Summoning is not available")
+		return
+	var reason := summoner.refusal(Unit.Team.FRIENDLY, figurine_id)
+	if not reason.is_empty():
+		if reason == "squad cap":
+			reason = "squad cap %d/%d" % [summoner.squad_count(Unit.Team.FRIENDLY), summoner.max_squads]
+		_refuse(reason)
+		return
+	if mana < figurine.mana_cost:
+		_refuse("not enough mana")
+		return
+	if summoner.summon(Unit.Team.FRIENDLY, figurine_id, destination):
+		spend_mana(figurine.mana_cost)
 
 
 ## `tower` null means home. Refusals leave the player where they are.
