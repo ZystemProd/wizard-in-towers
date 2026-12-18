@@ -28,6 +28,9 @@ var _accumulator: float = 0.0
 ## Highest total max_health seen per squad, so strength reads against the squad's
 ## full size, not the shrinking survivors (the same trick the map's flag bar uses).
 var _full_strength: Dictionary = {}
+## { squad_key: figurine id } for squads that came out of a summon, so their
+## token wears the figurine that made them. Other squads fall back to their role.
+var _summoned_as: Dictionary = {}
 
 
 func setup(board: WarBoard, map: TacticalMap) -> void:
@@ -35,9 +38,24 @@ func setup(board: WarBoard, map: TacticalMap) -> void:
 	_map = map
 	# Regroup at once when someone ducks into or out of cover, so a hidden enemy
 	# squad's token never lingers for a regroup tick.
+	GameEvents.squad_summoned.connect(_on_squad_summoned)
 	if GameEvents.has_signal("unit_concealment_changed") \
 			and not GameEvents.is_connected("unit_concealment_changed", _on_concealment_changed):
 		GameEvents.connect("unit_concealment_changed", _on_concealment_changed)
+
+
+func _on_squad_summoned(_team: int, _squad_id: int, figurine_id: StringName, units: Array) -> void:
+	if units.is_empty() or not is_instance_valid(units[0]):
+		return
+	_summoned_as[SquadOrders.squad_key(units[0])] = figurine_id
+
+
+## The figure a squad's token wears: the summoned figurine, else by role
+## (melee a footman, ranged an archer) so the opening armies read the same way.
+func _figure_for(key: String, unit: Node) -> StringName:
+	if _summoned_as.has(key):
+		return _summoned_as[key]
+	return &"archer" if int(unit.get("role")) == Unit.Role.RANGED else &"footman"
 
 
 func _on_concealment_changed(_unit: Node, _hidden: bool) -> void:
@@ -111,6 +129,7 @@ func _update_entry(key: String, members: Array[Node]) -> void:
 			var fresh := SquadToken.new()
 			fresh.set_team(int(members[0].get("team")))
 			fresh.set_label(str(squad_id + 1))
+			fresh.set_figurine(_figure_for(key, members[0]))
 			_board.get_token_root().add_child(fresh)
 			entry = {"token": fresh, "uv": uv, "scale": 0.0, "dying": false}
 			_entries[key] = entry
@@ -134,6 +153,7 @@ func _glide(delta: float) -> void:
 				token.queue_free()
 				_entries.erase(key)
 				_full_strength.erase(key)
+				_summoned_as.erase(key)
 				continue
 		else:
 			entry["scale"] = minf(1.0, float(entry["scale"]) + step)
