@@ -39,6 +39,18 @@ extends Node
 ## spreads over the capture circle instead of piling onto one point.
 @export var gather_radius: float = 7.0
 
+@export_group("Summoning")
+## Raise new squads from figurines whenever the pool can pay (Milestone 3).
+## On for the rival only; the FriendlyCommander leaves summoning to the player.
+@export var auto_summon: bool = false
+## Pays for the figurines. Summons only spend above ManaPool.reserved, which
+## EnemyWizard sets to one Fireball, so the wizard is never starved.
+@export var mana_pool: ManaPool
+## Places the squads and owns cooldowns and the cap.
+@export var summoner: Summoner
+## Footman summons for every archer summon. 2 is the DESIGN ratio (decision 6).
+@export var footmen_per_archer: int = 2
+
 ## squad_id -> instance id of the tower it is sent to.
 var _assignment: Dictionary = {}
 ## squad_id -> true for squads the player has ordered; left alone for good.
@@ -47,10 +59,13 @@ var _manual: Dictionary = {}
 var _issued: Dictionary = {}
 var _think_left: float = 0.0
 var _match_over: bool = false
+## Footman summons since the last archer summon, for the 2:1 mix.
+var _footmen_since_archer: int = 0
 
 
 func _ready() -> void:
 	GameEvents.match_ended.connect(func(_winner: int): _match_over = true)
+	GameEvents.squad_summoned.connect(_on_squad_summoned)
 
 
 func _physics_process(delta: float) -> void:
@@ -61,6 +76,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_think_left = think_interval
 	think()
+	if auto_summon:
+		try_summon()
 
 
 ## One pass: regroup the enemy by squad, settle who goes where, re-send anyone
@@ -162,6 +179,98 @@ static func assign(squads: Array, towers: Dictionary, previous: Dictionary,
 
 static func _flat_distance(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
+
+
+## Summons one squad if the mix wants one and the pool and the Summoner
+## allow it. Returns the figurine id summoned, or &"" for none. Public so a
+## test can drive it without waiting.
+##
+## The mix is footmen_per_archer footmen, then an archer. When the archer is
+## due but cannot be afforded yet, nothing is bought: spending on a footman
+## instead would keep the pool below the archer's price for ever. When the
+## figurine due is refused (cooldown, cap), the other is tried.
+func try_summon() -> StringName:
+	if _match_over or mana_pool == null or summoner == null:
+		return &""
+	var due := FigurineLibrary.ARCHER if _footmen_since_archer >= footmen_per_archer \
+			else FigurineLibrary.FOOTMAN
+	var other := FigurineLibrary.FOOTMAN if due == FigurineLibrary.ARCHER else FigurineLibrary.ARCHER
+	var choice := due
+	if not summoner.refusal(team, due).is_empty():
+		choice = other
+		if not summoner.refusal(team, other).is_empty():
+			return &""
+	var figurine := FigurineLibrary.get_figurine(choice)
+	if mana_pool.current - figurine.mana_cost < mana_pool.reserved:
+		return &""
+	var destination := summon_destination(figurine.role == FigurineLibrary.ROLE_RANGED)
+	if not mana_pool.spend(figurine.mana_cost):
+		return &""
+	if not summoner.summon(team, choice, destination):
+		# Refusal was checked above, so this should not happen; refund rather
+		# than lose the mana if it ever does.
+		mana_pool.current += figurine.mana_cost
+		return &""
+	if choice == FigurineLibrary.ARCHER:
+		_footmen_since_archer = 0
+	else:
+		_footmen_since_archer += 1
+	return choice
+
+
+## Where a new squad should march: the open tower this commander would assign
+## it, judged from the home summon point, else the other side's ward. think()
+## re-sends it to that tower's ring once it stands on the field.
+func summon_destination(ranged: bool) -> Vector3:
+	var towers := _open_towers()
+	if not towers.is_empty():
+		var squad_info: Array = []
+		var squads := _gather_squads()
+		for id in squads:
+			var members: Array = squads[id]
+			squad_info.append({
+				"id": id,
+				"centre": _centre_of(members),
+				"ranged": (members[0] as Unit).role == Unit.Role.RANGED,
+			})
+		# A squad id no real squad uses; the spawner hands out ids from 0 up.
+		var probe_id := -2
+		var from := Vector3.ZERO
+		if summoner != null:
+			var points := summoner.summon_points(team)
+			if not points.is_empty():
+				from = points[0]["position"]
+		squad_info.append({"id": probe_id, "centre": from, "ranged": ranged})
+		var target_points := {}
+		for key in towers:
+			target_points[key] = (towers[key] as Node3D).global_position
+		var plan := assign(squad_info, target_points, _assignment, crowding_penalty, escort_bonus)
+		if plan.has(probe_id):
+			var at := (towers[plan[probe_id]] as Node3D).global_position
+			return Vector3(at.x, 0.0, at.z)
+	for node in get_tree().get_nodes_in_group(TowerWard.GROUP):
+		var ward := node as TowerWard
+		if ward != null and int(ward.team) != team:
+			return Vector3(ward.global_position.x, 0.0, ward.global_position.z)
+	return Vector3.ZERO
+
+
+## A squad of ours was just summoned. The player's summons are the player's
+## orders, so the FriendlyCommander marks them hands-off at once: waiting to
+## notice an order it did not give would miss a squad that arrives before the
+## next think. The rival's summons are adopted: their march is counted as
+## this commander's own order, so think() takes them over instead of
+## mistaking the Summoner's order for the player's.
+func _on_squad_summoned(summoned_team: int, squad_id: int, _figurine_id: StringName, units: Array) -> void:
+	if summoned_team != team:
+		return
+	if team == Unit.Team.FRIENDLY:
+		_manual[squad_id] = true
+		return
+	for node in units:
+		var unit := node as Unit
+		if unit != null and is_instance_valid(unit) and unit.has_destination():
+			_issued[unit.get_instance_id()] = unit.get_destination()
 
 
 ## Live enemy soldiers grouped by squad. Soldiers with no squad (-1) are left

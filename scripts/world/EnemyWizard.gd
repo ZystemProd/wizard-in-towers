@@ -29,6 +29,16 @@ extends Node3D
 ## Turn off to keep the wizard quiet while testing something else.
 @export var active: bool = true
 
+@export_group("Mana")
+## The pool each Fireball is paid from (Milestone 3: the enemy mirrors the
+## player's mana, 25 a Fireball, the player's own cost). Unset means free
+## casts, the behaviour before Milestone 3.
+@export var mana_pool: ManaPool
+## Seconds to wait before looking again when the pool cannot pay for a cast.
+## Short, so a cast held for mana goes out about when the mana arrives rather
+## than a whole cast_interval later.
+@export var mana_retry_interval: float = 0.5
+
 ## Height of the wizard's hand above this node, which sits at the foot of the
 ## tower rig: the parapet is 60 m up the rig, plus about 2 m to the hand.
 @export var launch_height: float = 62.0
@@ -55,6 +65,9 @@ func _ready() -> void:
 	_spell = SpellLibrary.get_by_id(SpellLibrary.FIREBALL)
 	_until_cast = first_cast_delay
 	GameEvents.match_ended.connect(_on_match_ended)
+	# Ask summoning to leave one Fireball in the pool for us.
+	if mana_pool != null and _spell != null:
+		mana_pool.reserved = maxf(mana_pool.reserved, _spell.mana_cost)
 
 
 func _process(delta: float) -> void:
@@ -73,20 +86,25 @@ func _process(delta: float) -> void:
 	_until_cast -= delta
 	if _until_cast <= 0.0:
 		_until_cast = cast_interval
-		_telegraph()
+		if not _telegraph():
+			_until_cast = mana_retry_interval
 
 
-## Picks the target and announces it. Does nothing on an empty field, so the
-## first soldier to appear is not met by a fireball already in the air.
-func _telegraph() -> void:
+## Picks the target, pays and announces it. Does nothing on an empty field,
+## so the first soldier to appear is not met by a fireball already in the air.
+## Returns false only when the cast was held for lack of mana, so the caller
+## retries soon instead of skipping a whole interval.
+func _telegraph() -> bool:
 	if _pending_left > 0.0:
-		return
+		return true
 	# Soldiers hidden in a forest cannot be seen from the far tower. If every
 	# one is hidden the wizard holds this cast and looks again next interval.
 	var targets := get_tree().get_nodes_in_group(Unit.GROUP_FRIENDLY).filter(
 			func(node: Node) -> bool: return node is Unit and not (node as Unit).is_hidden())
 	if targets.is_empty():
-		return
+		return true
+	if mana_pool != null and not mana_pool.spend(_spell.mana_cost):
+		return false
 	_pending_point = best_target_point(targets, _spell.effect_radius)
 	_pending_left = telegraph_delay
 	_show_marker(_pending_point, _spell.effect_radius)
@@ -99,6 +117,7 @@ func _telegraph() -> void:
 	if _launch_in <= 0.0:
 		_launch_ball()
 	GameEvents.enemy_spell_telegraphed.emit(_spell, _pending_point, telegraph_delay)
+	return true
 
 
 ## Where the ball leaves from: the top of this tower.
