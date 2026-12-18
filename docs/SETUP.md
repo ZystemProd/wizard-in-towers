@@ -503,6 +503,24 @@ that one signal; `SpellEffects` draws nothing for Fireball any more.
   700 so it carries 400 m+, speed-of-sound delay capped at 0.4 s) and a soft
   whoosh on the player's cast. The first boom was harsh (playtest 2026-12-18);
   the second is rounder and normalised to 0.7 full scale.
+- **Impact, revision 3** (2026-12-18, after "black sphere, looks 2D"):
+  the fire burst, dust and smoke are ~33 lit 3D puffs (one shared sphere mesh,
+  three shared materials, `assets/shaders/FireballPuff.gdshader`): noise-
+  displaced silhouettes that dissolve from the edges as they age, fire cooling
+  yellow → orange → dark red → grey, sun-lit smoke (light top, dark underside,
+  orange underglow for ~1.2 s), soft ground contact via the depth texture
+  (needs Forward+). Scorch is dark brown. At 450 m the column is small (~50 px);
+  scale it up if it is lost.
+- **Sound** (`FireballSound.gd`, all synthesised; a commercial game's Fireball
+  SFX was analysed by spectrogram as a reference only, nothing taken from it):
+  impact = 8 ms crack, pitch-dropping thump (120 → 35 Hz), a held 20–250 Hz roar
+  whose highs die first, thinning crackle; 3 variants × near / mid / far renders
+  (< 150 m, < 600 m, beyond), the far one low-passed to rumble with a ~5 s echo
+  tail; peaks 0.7 FS with soft clip. Cast = fiery ignition, non-positional.
+  Flight = positional low roar loop on the ball with doppler (`FireballVisual`;
+  turn `doppler_tracking` off there if the swoop is too much). Speed-of-sound
+  delay (343 m/s, cap 0.8 s), `boom_unit_size` 120 (≈ −18 dB at 1 km), pitch
+  ±5% per hit. Variants are cached at startup (~0.25 s, one per frame).
 - **Player side** (interface): `SpellbookDrawer` snaps a recognised rune onto
   a smoothed stroke and glows it in the spell's colour (0.25 s), and fizzles a
   rejected one red-grey (0.3 s); a new stroke cancels both. `PlayerController`
