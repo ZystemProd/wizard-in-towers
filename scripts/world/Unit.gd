@@ -118,6 +118,27 @@ enum Role { MELEE, RANGED }
 ## second: nothing.
 @export var concealment_interval: float = 0.2
 
+@export_group("Blast reaction")
+## Metres a living soldier is shoved by a knock_back of strength 1 (the centre
+## of a Fireball). Modest on purpose: the shove goes through move_and_slide, so
+## terrain stops it, but 4 m is short enough that a man on a 10 m-wide bridge
+## is not thrown into the river by a blast beside him.
+@export var knockback_distance: float = 4.0
+## Seconds the shove lasts. It decays linearly to zero over this time, so it
+## reads as a stagger rather than a slide.
+@export var knockback_duration: float = 0.4
+## Metres a soldier killed by a blast flies outward at strength 1. A body
+## sailing ~10 m and climbing ~6 m is a few pixels of arc at 400 m: enough to
+## read as "that one died" where a plain topple is invisible.
+@export var fling_distance: float = 10.0
+## Peak height of the death arc, metres above where he stood.
+@export var fling_height: float = 6.0
+## Seconds from blast to landing.
+@export var fling_duration: float = 0.8
+## Share of the full fling a man at the very rim of the blast still gets, so
+## every kill reads, not just those at ground zero.
+@export_range(0.0, 1.0) var fling_min_share: float = 0.5
+
 @export_group("Scene wiring")
 ## Shown while this unit is selected on the map.
 @export var highlight: Node3D
@@ -186,6 +207,17 @@ var _enemy_near: bool = false
 ## Seconds left of the reveal from attacking (or from reveal()).
 var _reveal_left: float = 0.0
 var _concealment_left: float = 0.0
+
+## Ground-plane velocity of the current shove, at its start. Scaled down
+## linearly by _knockback_left / knockback_duration each frame.
+var _knockback: Vector3 = Vector3.ZERO
+var _knockback_left: float = 0.0
+## True from _die() until the end of that frame: a knock_back arriving in the
+## same blast that killed him turns the topple into a fling. Later calls on a
+## corpse do nothing.
+var _can_fling: bool = false
+## The topple-and-sink started by _die(), so a fling can replace it.
+var _death_tween: Tween = null
 
 
 func _ready() -> void:
@@ -307,6 +339,13 @@ func _apply_velocity(desired: Vector3, delta: float) -> void:
 		velocity.y = 0.0
 	velocity.x = desired.x
 	velocity.z = desired.z
+	# The shove rides on top of the walk, uncapped and unslowed by water, and
+	# still goes through move_and_slide so terrain stops it.
+	if _knockback_left > 0.0:
+		var share := _knockback_left / knockback_duration
+		velocity.x += _knockback.x * share
+		velocity.z += _knockback.z * share
+		_knockback_left = maxf(0.0, _knockback_left - delta)
 	move_and_slide()
 
 
@@ -599,6 +638,36 @@ func take_damage(amount: float) -> void:
 		_die()
 
 
+## A blast at `from` shoves this soldier outward along the ground. `strength`
+## is a share of knockback_distance (SpellEffects passes its falloff), so 1 is
+## ground zero. On a soldier the same blast just killed, it flings the body
+## instead; see _fling(). Never moves a man who was already dead.
+func knock_back(from: Vector3, strength: float) -> void:
+	if strength <= 0.0:
+		return
+	var away := _flat(global_position - from)
+	if away.length_squared() < 0.0001:
+		# Dead centre: any direction reads; a stable one keeps tests repeatable.
+		var angle := float(get_instance_id() % 628) * 0.01
+		away = Vector3(cos(angle), 0.0, sin(angle))
+	away = away.normalized()
+	if _dead:
+		if _can_fling:
+			_can_fling = false
+			_fling(away, strength)
+		return
+	# Linear decay over the duration covers half of what the start speed would
+	# cover in it, hence the 2.
+	var duration := maxf(knockback_duration, 0.01)
+	_knockback = away * (2.0 * knockback_distance * strength / duration)
+	_knockback_left = duration
+
+
+## True while a shove is still moving this soldier. For tests.
+func is_knocked_back() -> bool:
+	return _knockback_left > 0.0
+
+
 func heal(amount: float) -> void:
 	if _dead:
 		return
@@ -636,15 +705,69 @@ func _die() -> void:
 
 	died.emit(self)
 
-	var fall := create_tween()
-	fall.tween_property(self, "rotation_degrees:x", -82.0, 0.5) \
+	_knockback_left = 0.0
+	_can_fling = true
+	_end_fling_window.call_deferred()
+
+	_death_tween = create_tween()
+	_death_tween.tween_property(self, "rotation_degrees:x", -82.0, 0.5) \
 			.set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	# Sink out of sight rather than popping: a body that vanishes mid-frame
-	# reads as a bug, and there is no corpse art to leave behind yet.
-	fall.tween_interval(1.4)
-	fall.tween_property(self, "position:y", position.y - 1.6, 0.8) \
+	_sink_and_free(_death_tween, position.y)
+
+
+## Sink out of sight rather than popping: a body that vanishes mid-frame reads
+## as a bug, and there is no corpse art to leave behind yet.
+func _sink_and_free(tween: Tween, ground_y: float) -> void:
+	tween.tween_interval(1.4)
+	tween.tween_property(self, "position:y", ground_y - 1.6, 0.8) \
 			.set_ease(Tween.EASE_IN)
-	fall.tween_callback(queue_free)
+	tween.tween_callback(queue_free)
+
+
+func _end_fling_window() -> void:
+	_can_fling = false
+
+
+## The body of a soldier killed by a blast flies up and out in an arc,
+## tumbling, lands, then sinks and is freed like any corpse. Visual only: the
+## unit is already out of every group with no collision layer, and
+## _physics_process ignores the dead, so the tween owns the body outright.
+func _fling(away: Vector3, strength: float) -> void:
+	if _death_tween != null and _death_tween.is_valid():
+		_death_tween.kill()
+	var share := lerpf(fling_min_share, 1.0, clampf(strength, 0.0, 1.0))
+	var start := global_position
+	var end := start + away * fling_distance * share
+	end.y = _landing_height(start, end)
+	var peak := fling_height * share
+	# Face away from the blast and pitch forward a full turn plus the usual
+	# topple, so he tumbles head over heels outward and lands face down.
+	rotation.y = atan2(-away.x, -away.z)
+	_death_tween = create_tween()
+	_death_tween.tween_method(_fling_step.bind(start, end, peak), 0.0, 1.0,
+			maxf(fling_duration, 0.05))
+	_death_tween.parallel().tween_property(self, "rotation_degrees:x", -82.0 - 360.0,
+			maxf(fling_duration, 0.05))
+	_sink_and_free(_death_tween, end.y)
+
+
+## Straight line out plus a parabola up: 4h·t(1-t) peaks at h halfway.
+func _fling_step(t: float, start: Vector3, end: Vector3, peak: float) -> void:
+	var at := start.lerp(end, t)
+	at.y += 4.0 * peak * t * (1.0 - t)
+	global_position = at
+
+
+## Where a flung body comes down. On the terrain, the terrain under the
+## landing point, so a man thrown downhill does not hang in the air; anywhere
+## else (a bridge, a test with no terrain) the height he stood at.
+func _landing_height(start: Vector3, end: Vector3) -> float:
+	var terrain := ProceduralTerrain.find_in(get_tree())
+	if terrain == null:
+		return start.y
+	if absf(terrain.height_at(start.x, start.z) - start.y) > 0.5:
+		return start.y
+	return terrain.height_at(end.x, end.z)
 
 
 # -----------------------------------------------------------------------------

@@ -5,7 +5,9 @@ extends Node3D
 ## This is placeholder plumbing, not final VFX. It exists so the whole loop
 ## (draw a rune -> arm a spell -> click the field -> something happens) can be
 ## played and felt on day one. Replace the generated sphere with a real
-## GPUParticles3D scene per spell when you have art.
+## GPUParticles3D scene per spell when you have art. Fireball already has one:
+## it gets no sphere here, only GameEvents.fireball_detonated, which
+## FireballImpactFx draws.
 
 ## Damage a POINT spell deals at the centre of its blast, falling off to zero
 ## at the edge of its effect_radius.
@@ -19,6 +21,12 @@ extends Node3D
 ## Seconds a dome lasts if never broken. Matches the spell's cooldown, so a
 ## player who recasts on cooldown can keep one dome up but never stack two.
 @export var shield_duration: float = 8.0
+
+@export_group("Fireball impact")
+## Knock-back strength at the centre of a Fireball, falling off with the
+## damage. 1.0 is Unit.knockback_distance (a few metres) for a soldier at
+## ground zero; a man at the rim barely stumbles.
+@export var fireball_knockback: float = 1.0
 
 @export_group("Fireball flight")
 ## Where the player's Fireball leaves from. Left empty, the current viewport
@@ -35,17 +43,18 @@ func _ready() -> void:
 	GameEvents.enemy_spell_cast.connect(_on_enemy_spell_cast)
 
 
-## The enemy wizard's spells, mirrored: same flash and same falloff as the
+## The enemy wizard's spells, mirrored: same impact and same falloff as the
 ## player's, but aimed at the player's units. EnemyWizard emits this when its
 ## Fireball lands (its ball is timed to arrive with the telegraph), so this is
 ## already the arrival moment and applies at once. Damage goes through
 ## Unit.take_damage, so a Shield dome over the target soaks it.
 func _on_enemy_spell_cast(spell: SpellData, target_position: Vector3) -> void:
-	_spawn_flash(target_position, spell.color, spell.effect_radius)
 	if spell.id == SpellLibrary.FIREBALL:
-		_burn_forests(target_position, spell.effect_radius)
+		_fireball_impact(target_position, spell, Unit.GROUP_FRIENDLY, Unit.Team.ENEMY)
+		return
+	_spawn_flash(target_position, spell.color, spell.effect_radius)
 	if spell.targeting == SpellData.Targeting.POINT:
-		_damage_area(target_position, spell.effect_radius, Unit.GROUP_FRIENDLY)
+		_damage_area(target_position, spell.effect_radius, Unit.GROUP_FRIENDLY, 0.0)
 
 
 func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) -> void:
@@ -67,18 +76,26 @@ func _on_spell_cast(spell: SpellData, target_position: Vector3, collider: Node) 
 			if collider is Unit:
 				(collider as Unit).heal(support_heal)
 		SpellData.Targeting.POINT:
-			_damage_area(target_position, spell.effect_radius, Unit.GROUP_ENEMY)
+			_damage_area(target_position, spell.effect_radius, Unit.GROUP_ENEMY, 0.0)
 		SpellData.Targeting.SELF:
 			pass
 
 
-## A Fireball arriving: the same flash and falloff damage the instant spells
+## The player's Fireball arriving: the same falloff damage the instant spells
 ## use, applied now rather than at the cast. Damage goes through
 ## Unit.take_damage, so a Shield raised while the ball was in the air counts.
 func _detonate(at: Vector3, spell: SpellData, group: StringName) -> void:
-	_spawn_flash(at, spell.color, spell.effect_radius)
+	_fireball_impact(at, spell, group, Unit.Team.FRIENDLY)
+
+
+## Everything a Fireball does on landing, for either side. No sphere flash:
+## FireballImpactFx draws the explosion from fireball_detonated, which is
+## emitted last so its hits and kills describe what actually happened.
+func _fireball_impact(at: Vector3, spell: SpellData, group: StringName, caster_team: int) -> void:
 	_burn_forests(at, spell.effect_radius)
-	_damage_area(at, spell.effect_radius, group)
+	var result := _damage_area(at, spell.effect_radius, group, fireball_knockback)
+	GameEvents.fireball_detonated.emit(at, spell.effect_radius, caster_team,
+			result.x, result.y)
 
 
 ## Sets alight every unburned ForestPatch the blast circle reaches (Milestone
@@ -105,19 +122,34 @@ func _player_launch_point(target: Vector3) -> Vector3:
 
 
 ## Damages every unit in `group` within radius, scaled by how close to the
-## centre it was.
-func _damage_area(centre: Vector3, radius: float, group: StringName) -> void:
+## centre it was, and returns Vector2i(hits, kills). A hit is any living unit
+## inside the radius, even one a Shield fully protected; a kill is one alive
+## before the blast and dead after it. With knockback > 0 every unit the
+## damage reached is shoved (or, if it died, flung) by knockback * falloff; a
+## man whose dome soaked the whole blast stands firm, so the shield reads.
+## The group is copied first: a unit that dies leaves it mid-loop.
+func _damage_area(centre: Vector3, radius: float, group: StringName,
+		knockback: float) -> Vector2i:
+	var hits := 0
+	var kills := 0
 	if radius <= 0.0:
-		return
-	for node in get_tree().get_nodes_in_group(group):
+		return Vector2i.ZERO
+	for node in get_tree().get_nodes_in_group(group).duplicate():
 		var unit := node as Unit
-		if unit == null:
+		if unit == null or unit.is_dead():
 			continue
 		var distance := unit.global_position.distance_to(centre)
 		if distance > radius:
 			continue
 		var falloff := 1.0 - distance / radius
+		var before := unit.health
+		hits += 1
 		unit.take_damage(point_damage * falloff)
+		if unit.is_dead():
+			kills += 1
+		if knockback > 0.0 and unit.health < before:
+			unit.knock_back(centre, knockback * falloff)
+	return Vector2i(hits, kills)
 
 
 ## A quick expanding sphere. Built in code so the project runs before any
