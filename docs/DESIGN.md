@@ -172,6 +172,9 @@ first, numbers and rules settle once it can be played.
 
 ### Summoning the army: cards
 
+*(Superseded 2026-12-18: cards become figurines on the war table — see
+Milestone 3. The sourcing rules below carry over.)*
+
 There is no training system yet; this is how the army gets made.
 
 - **Squads are summoned with cards**, each with a mana cost. Spending mana on
@@ -443,11 +446,70 @@ Lightning and Rally, and long-feedback rewards (tower capture fanfare, cards).
 | 2 | manager | `FireballImpactFx` node in `Main.tscn`, `qa`, merge, `SETUP.md`. |
 | 3 | you | Play: does landing a Fireball feel good? |
 
+## Milestone 3 — summoning with figurines (idea, 2026-12-18; next up)
+
+From a talk with the player (2026-12-18): **instead of cards, the army is
+summoned with small figurines that look like the units, placed on the war
+table** — the 3D miniature of the battlefield the player already uses to
+order squads. This is the biggest gap in the game: today a match has no way to
+raise new troops after the opening army.
+
+**Why it fits:** it is diegetic like the book and the table; it reuses the
+table, so summoning and ordering are the same place and the same hand; a
+figurine standing on the table *is* the squad's token, so placing one is
+both summoning and the first order. It also gives long feedback: the
+collection of figurines you can field grows with the towers you hold.
+
+**What carries over from the card sketch (agreed 2026-12-17):**
+
+- One resource: **each figurine costs mana**, the same pool as spells. Every
+  squad summoned is a spell not cast.
+- **Where figurines come from — both:** a small **pre-match loadout** (the army
+  you could field), plus **bonus figurines unlocked by towers you hold**,
+  themed by their terrain (a forest tower gives stealthy units, a river tower
+  swimmers). Lose the tower, lose the figurine.
+- Summoning must be **quick** so it does not pull focus from drawing runes
+  (pillar 1).
+
+**Rough shape, to be confirmed:**
+
+- A **rack or tray of figurines at the edge of the war table**, one per unit
+  type in the loadout, plus tower bonuses appearing and disappearing as
+  towers change hands. Each shows its mana cost; ones you cannot afford look
+  greyed / cracked.
+- **Pick one up and drop it on the table** to summon that squad. The squad
+  appears in the world at the matching spot (or marches in from a muster
+  point — see open questions) after a short summon delay, with a visible
+  effect so it reads from the tower.
+- A **cooldown per figurine type**, so the strongest unit cannot be spammed.
+- The enemy wizard summons by the same rules, so its army grows too.
+
+**Open — decide before building:**
+
+1. **Where can a figurine be placed?** Anywhere on the table; only on ground
+   you control (home half, around towers you hold); or only at your home
+   muster and towers you hold (summon there, then order it on)?
+2. **Mana cost and timing:** what does a squad cost against a Fireball? Is
+   there a summon delay, and is it the same for every unit?
+3. **Which units exist at first,** and which towers and terrain unlock which
+   figurines (forest → stealthy, river → swimmers, …)?
+4. **Squad cap:** is there a limit on squads in the field (DESIGN says 3–5
+   squads)?
+5. **How does it look:** real carved figurines (`art`, Blender) on the table, or
+   the existing `SquadToken` pieces reused?
+6. **Enemy AI:** how does the enemy choose what and where to summon?
+
+Ownership split when built: placing figurines and the tray UI → `interface`
+(war table input, `WarTableTokens`); spawning, costs, cooldowns, unlocks and
+the enemy's summoning → `gameplay` (`UnitSpawner`, `EnemyCommander`);
+figurine models and the summon effect → `art`; contracts (signals such as
+`squad_summoned`) → manager in `GameEvents`.
+
 ## Open questions
 
 - Does the enemy wizard also draw runes (visible to the player), or just cast?
-- Reinforcements: now summoned by cards (Milestone 2 sketch). Still open:
-  how a card is played — by tapping it or by drawing a rune.
+- Reinforcements: now summoned by figurines on the war table (Milestone 3).
+  Still open: the six questions listed there.
 - Lanes or free movement — decide after the first squad playtest.
 
 ## References worth playing
