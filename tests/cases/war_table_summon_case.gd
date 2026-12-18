@@ -53,8 +53,12 @@ func run() -> void:
 	if requested.size() == 1:
 		var at: Vector3 = requested[0][1]
 		var uv := board.world_to_uv(at)
-		_check("destination matches the drop point (uv %s)" % uv,
-				uv.distance_to(Vector2(0.4, 0.7)) < 0.03)
+		# Snapped: no towers are held yet, so every drop lands on the home muster.
+		var muster: Vector3 = summoner.summon_points(Unit.Team.FRIENDLY)[0]["position"]
+		_check("destination snaps to the nearest summon point (home muster)",
+				Vector2(at.x, at.z).distance_to(Vector2(muster.x, muster.z)) < 0.01)
+		_check("the snap is not the drop point itself (uv %s)" % uv,
+				uv.distance_to(Vector2(0.4, 0.7)) > 0.03)
 	_check("not holding after the drop", not ui.is_holding())
 	_check("50 mana spent", absf(player.mana - 50.0) < 1.0)
 	_check("summon is pending", summoner.pending_count(Unit.Team.FRIENDLY) == 1)
@@ -88,13 +92,91 @@ func run() -> void:
 	_right_click(player, centre)
 	_check("right click cancels", requested.is_empty() and not ui.is_holding())
 
+	# --- a held tower's point wins when it is nearer
+	var towers := get_tree().get_nodes_in_group(&"capture_towers")
+	var tower: Node3D = towers[0] if not towers.is_empty() else null
+	_check("scene has a capture tower", tower != null)
+	if tower != null:
+		tower.set("owner_team", Unit.Team.FRIENDLY)
+		var home_point: Vector3 = summoner.summon_points(Unit.Team.FRIENDLY)[0]["position"]
+		var tower_point: Vector3 = summoner.tower_point(tower, home_point)
+		var tower_uv := board.world_to_uv(tower.global_position)
+		var at_tower := camera.unproject_position(board.to_global(board.uv_to_local(tower_uv)))
+		player.mana = 100.0
+		requested.clear()
+		_press(player, _tray_screen(ui, board, camera, 1))
+		_motion(player, at_tower)
+		_check("held copy stands on the snapped point",
+				board.to_global(ui._held.position).distance_to(
+						board.to_global(board.uv_to_local(board.world_to_uv(tower_point)))) < 0.002)
+		_release(player, at_tower)
+		_check("drop near the held tower emits one request", requested.size() == 1)
+		if requested.size() == 1:
+			_check("destination is the held tower's summon point",
+					(requested[0][1] as Vector3).distance_to(tower_point) < 0.01)
+		_check("squad cap or refusal did not eat it (summon pending)",
+				summoner.pending_count(Unit.Team.FRIENDLY) >= 1)
+
 	# --- the squad arrives after the delay and the ghost goes
 	var arrived := []
 	GameEvents.squad_summoned.connect(func(t: int, _s: int, id: StringName, _u: Array) -> void: arrived.append([t, id]))
 	await get_tree().create_timer(3.5).timeout
 	_check("squad arrived", not arrived.is_empty() and arrived[0][1] == &"footman")
 	_check("ghost gone", ui.ghost_count() == 0)
-	_check("one more friendly squad", summoner.squad_count(Unit.Team.FRIENDLY) == squads_before + 1)
+	_check("two more friendly squads (footman, archer)", summoner.squad_count(Unit.Team.FRIENDLY) == squads_before + 2)
+
+	# --- double-click on the table: home castle and a capture tower
+	if tower != null:
+		player.teleport_cooldown = 0.0
+		player._teleport_cooldown_left = 0.0
+		GameEvents.teleport_requested.emit(tower)
+		_check("teleported to the held tower", player.current_tower == tower)
+		player.set_table_focused(true)
+		await get_tree().create_timer(0.6).timeout
+		camera = player.camera
+		var ward: TowerWard = null
+		for node in get_tree().get_nodes_in_group(TowerWard.GROUP):
+			if (node as TowerWard).team == Unit.Team.FRIENDLY:
+				ward = node
+		_check("friendly home ward exists", ward != null)
+		if ward != null:
+			var up := board.global_transform.basis.y.normalized()
+			var foot := board.to_global(board.uv_to_local(board.world_to_uv(ward.global_position)))
+			var aim := camera.unproject_position(foot + up * 0.036 * 1.7 * 0.8)
+			var flat = board.ray_to_uv(camera.project_ray_origin(aim), camera.project_ray_normal(aim))
+			var miss_px: float = ((flat as Vector2) - board.world_to_uv(ward.global_position)).length() \
+					* float(player._table_viewport.size.x)
+			print("  info press on the castle roof misses its foot by %.0f map px on the base plane" % miss_px)
+			_check("the aimed press is outside the old select radius (a real regression)", miss_px > 24.0)
+			_check("pick_table_tower finds the castle there",
+					player.pick_table_tower(camera.project_ray_origin(aim), camera.project_ray_normal(aim)) != null)
+			player._teleport_cooldown_left = 0.0
+			_press(player, aim)
+			_release(player, aim)
+			_check("one click does not teleport", player.current_tower == tower)
+			_press(player, aim)
+			_release(player, aim)
+			_check("double click on the home castle teleports home", player.current_tower == null)
+
+			# Capture tower piece: same gesture, back to it. Teleporting closed the
+			# table, so turn to it again from home.
+			player.set_table_focused(true)
+			await get_tree().create_timer(0.6).timeout
+			camera = player.camera
+			var t_foot := board.to_global(board.uv_to_local(board.world_to_uv(tower.global_position)))
+			var t_aim := camera.unproject_position(t_foot + up * 0.036 * 0.8)
+			player._teleport_cooldown_left = 0.0
+			_press(player, t_aim)
+			_release(player, t_aim)
+			_press(player, t_aim)
+			_release(player, t_aim)
+			_check("double click on a capture tower piece still teleports", player.current_tower == tower)
+
+			# A press on empty board still goes through as before.
+			var empty_aim := camera.unproject_position(board.to_global(board.uv_to_local(Vector2(0.5, 0.5))))
+			_check("empty board press is not a tower", player.pick_table_tower(
+					camera.project_ray_origin(empty_aim), camera.project_ray_normal(empty_aim)) == null
+					or board.world_to_uv(tower.global_position).distance_to(Vector2(0.5, 0.5)) < 0.1)
 
 	main.queue_free()
 	print("war_table_summon_test: %s" % ("PASS" if _failures == 0 else "FAIL (%d)" % _failures))

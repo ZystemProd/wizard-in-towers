@@ -385,9 +385,14 @@ func surface_under_cursor() -> DiegeticSurface:
 ## True when the cursor is over the board's collider (the table must be focused
 ## for that to mean anything).
 func _board_under_cursor() -> bool:
+	return _board_at(aim_point())
+
+
+## True when the board's collider is under the viewport point `screen`.
+func _board_at(screen: Vector2) -> bool:
 	if war_board == null:
 		return false
-	var hit := raycast_from_screen(aim_point(), surface_mask)
+	var hit := raycast_from_screen(screen, surface_mask)
 	var collider := hit.get("collider") as Node
 	return collider != null and war_board.is_ancestor_of(collider)
 
@@ -444,11 +449,27 @@ func _route_table_input(event: InputEvent) -> bool:
 		if not routable:
 			return false
 
-	if not _table_grabbed and not _board_under_cursor():
+	# The event's own position, which is the cursor in play; this keeps the
+	# routing testable with synthetic events.
+	var mouse := get_viewport().get_mouse_position()
+	var mouse_event := event as InputEventMouse
+	if mouse_event != null:
+		mouse = mouse_event.position
+	var origin := camera.project_ray_origin(mouse)
+	var direction := camera.project_ray_normal(mouse)
+
+	# A tower piece stands up off the board, so the ray meets the flat base plane
+	# well beyond its foot. A left press (and its release) on a piece is mapped to
+	# the piece's foot instead, which is where TacticalMap has the tower.
+	var tower_uv = null
+	if button != null and button.button_index == MOUSE_BUTTON_LEFT \
+			and (button.pressed or _table_grabbed):
+		tower_uv = pick_table_tower(origin, direction)
+
+	if not _table_grabbed and tower_uv == null and not _board_at(mouse):
 		return false
 
-	var mouse := get_viewport().get_mouse_position()
-	var uv = war_board.ray_to_uv(camera.project_ray_origin(mouse), camera.project_ray_normal(mouse))
+	var uv = tower_uv if tower_uv != null else war_board.ray_to_uv(origin, direction)
 	if uv == null:
 		return false
 	var at: Vector2 = (uv as Vector2) * Vector2(_table_viewport.size)
@@ -472,6 +493,64 @@ func _route_table_input(event: InputEvent) -> bool:
 	if button != null and not button.pressed:
 		_table_grabbed = false
 	return true
+
+
+## Hit-tests a mouse ray against the tower pieces on the board, each a vertical
+## cylinder standing on its foot, and returns the nearest hit piece's foot as a
+## board uv, or null. Candidates are the capture towers and the friendly home
+## (the enemy home is not clickable, as on the map). Sizes come from
+## WarBoard._make_tower_piece: about 0.036 m tall and 0.012 m wide per unit of
+## scale (crown plus roof cone, and the 0.0105 m crown ring), scale 1.7 for the
+## home and 1.0 for capture towers. Board-local metres, scaled by the board's scale.
+func pick_table_tower(origin: Vector3, direction: Vector3) -> Variant:
+	if war_board == null or not war_board.is_inside_tree():
+		return null
+	var pieces: Array = []
+	for node in get_tree().get_nodes_in_group(&"capture_towers"):
+		var tower := node as Node3D
+		if tower != null:
+			pieces.append([tower.global_position, 1.0])
+	for node in get_tree().get_nodes_in_group(TowerWard.GROUP):
+		var ward := node as TowerWard
+		if ward != null and ward.team == Unit.Team.FRIENDLY:
+			pieces.append([ward.global_position, 1.7])
+	var basis := war_board.global_transform.basis
+	var up := basis.y.normalized()
+	var unit_scale := basis.get_scale().x
+	var best_t := INF
+	var best_uv = null
+	for piece in pieces:
+		var uv := war_board.world_to_uv(piece[0])
+		var foot := war_board.to_global(war_board.uv_to_local(uv))
+		var height: float = 0.036 * float(piece[1]) * unit_scale
+		var radius: float = 0.012 * float(piece[1]) * unit_scale
+		var t := _ray_vs_cylinder(origin, direction, foot, up, height, radius)
+		if t >= 0.0 and t < best_t:
+			best_t = t
+			best_uv = uv
+	return best_uv
+
+
+## Distance along the ray to the closest approach to the segment foot..foot+up*height
+## when that approach is within `radius`, else -1. A capsule rather than a capped
+## cylinder: indistinguishable at these sizes and it has no edge cases.
+func _ray_vs_cylinder(origin: Vector3, direction: Vector3, foot: Vector3,
+		up: Vector3, height: float, radius: float) -> float:
+	var w := origin - foot
+	var b := direction.dot(up)
+	var d := direction.dot(w)
+	var e := up.dot(w)
+	var denom := 1.0 - b * b
+	var s := 0.0
+	if denom > 0.00001:
+		s = (e - b * d) / denom
+	s = clampf(s, 0.0, height)
+	var on_axis := foot + up * s
+	var t := (on_axis - origin).dot(direction)
+	if t < 0.0:
+		return -1.0
+	var closest := origin + direction * t
+	return t if closest.distance_to(on_axis) <= radius else -1.0
 
 
 ## Finds the table's TacticalMap, turns it into an ink overlay, hands its texture
