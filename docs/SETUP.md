@@ -469,6 +469,12 @@ only: it leaves 62 m above `EnemyWizard` timed to land when the 2 s telegraph
 ends, and damage still comes from `enemy_spell_cast`, so the Shield window is
 unchanged. A Shield raised while a ball is in the air soaks it.
 
+The ball in flight is drawn by `FireballVisual` (art): a teardrop head shell
+(`FireballHead.gdshader`, scrolling noise minus a V gradient), an inverted-Fresnel
+core (`FireballCore.gdshader`), a camera-facing trail ribbon with braided wisps
+(`FireballFlame.gdshader`) and a few sparks. Colours are HDR (>1); it looks right
+with WorldEnvironment glow on (see the 2026-12-18 art handoff for settings).
+
 ### Fireball feel (feedback pass 1)
 
 Both sides' blasts go through `SpellEffects._fireball_impact`: burn forests,
