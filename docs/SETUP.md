@@ -40,11 +40,13 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/FireballProjectile.gd` | `Node3D` | The flying Fireball: arc, glow, smoke trail; calls back on arrival. |
 | `scripts/world/ForestPatch.gd` | `Node3D` | A circle of forest cover (group `forests`): `contains()`, `burn()`. Rules only; burned stays burned. |
 | `scripts/world/ForestVisual.gd` | `Node3D` | Child of a ForestPatch: MultiMesh placeholder trees on the terrain, 3 s burn, scorched end state. |
+| `scripts/world/FireballImpactFx.gd` | `Node3D` | Everything seen and heard when a Fireball lands: fire, dust, smoke, scorch, boom; whoosh on cast. |
 | `scripts/world/EnemyCommander.gd` | `Node` | Orders enemy squads to the nearest tower the enemy does not hold yet; releases them to attack the ward when none is left. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
+| `scripts/ui/ImpactPopups.gd` | `Control` | "×N" / "−N" result popups at Fireball impacts. Created in code by PlayerController. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
 | `tests/gesture_bench.gd` | — | Headless benchmark for tuning the match threshold. |
-| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport, fireball, forest. Each loads `tests/cases/*_case.gd` at runtime. |
+| `tests/*_test.gd` | — | Headless tests: shield, squad, ward, enemy wizard, enemy commander, map, path, terrain, capture, teleport, fireball, fireball feel, forest. Each loads `tests/cases/*_case.gd` at runtime. |
 
 Nothing calls anything else directly across subsystems. The spellbook announces
 "a circle was drawn"; `PlayerController` decides that means arming Shield; the
@@ -466,6 +468,40 @@ current camera, so it is right after a teleport. The enemy's ball is visual
 only: it leaves 62 m above `EnemyWizard` timed to land when the 2 s telegraph
 ends, and damage still comes from `enemy_spell_cast`, so the Shield window is
 unchanged. A Shield raised while a ball is in the air soaks it.
+
+### Fireball feel (feedback pass 1)
+
+Both sides' blasts go through `SpellEffects._fireball_impact`: burn forests,
+damage, knock back, then emit `fireball_detonated(position, radius,
+caster_team, hits, kills)`. Hits are living units in the radius (a soldier
+whose Shield soaked it all still counts, but is not shoved); kills are alive
+before and dead after. Everything you see and hear at the impact hangs off
+that one signal; `SpellEffects` draws nothing for Fireball any more.
+
+- **Blast reaction** (`Unit.knock_back(from, strength)`, gameplay): a 4 m
+  outward shove at strength 1 (the damage falloff), decaying over 0.4 s through
+  `move_and_slide`, so terrain stops it. A soldier killed by the blast is
+  flung instead: arcs 5–10 m out and 3–6 m up, tumbles, lands, sinks. Exports
+  under "Blast reaction"; `SpellEffects.fireball_knockback` scales it.
+- **Impact** (`FireballImpactFx`, art, node `World/FireballImpact`): soft
+  glow and light, fire burst of ragged spinning puffs (4 × radius), dust ring
+  to 5 × radius, a churning, wind-leaning smoke column (~90 m, 7 s) readable
+  from the tower, and a ragged scorch mark that stays (40 kept, oldest
+  dropped). All scale up to +80% with hits and kills. Sounds are synthesised
+  in code: a low-passed thump and rumble for the boom (positional, `unit_size`
+  700 so it carries 400 m+, speed-of-sound delay capped at 0.4 s) and a soft
+  whoosh on the player's cast. The first boom was harsh (playtest 2026-12-18);
+  the second is rounder and normalised to 0.7 full scale.
+- **Player side** (interface): `SpellbookDrawer` snaps a recognised rune onto
+  a smoothed stroke and glows it in the spell's colour (0.25 s), and fizzles a
+  rejected one red-grey (0.3 s); a new stroke cancels both. `PlayerController`
+  kicks the camera up 1.1° on a Fireball cast and shakes it on every
+  detonation: trauma 0.9 / (1 + (d/130)²) + 0.03 per kill, shake ∝ trauma²,
+  rotation only, on the Camera3D's local rotation so aim never drifts (the book
+  and table are children of the camera, so their rays still match). "Feedback"
+  exports, `shake_enabled` to turn it off. `ImpactPopups` (created in code)
+  shows "×N" (kills, else hits) at your blast and a grey-red "−N" at the
+  enemy's, rising and fading over 1.2 s.
 
 Everything lives in `Unit.gd`. There is no commander, no squad object and no
 behaviour tree: each soldier decides for itself every physics frame. A squad is

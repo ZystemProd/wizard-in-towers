@@ -21,6 +21,7 @@
 [ext_resource type="Script" path="res://scripts/world/WarBoard.gd" id="21_warboard"]
 [ext_resource type="Script" path="res://scripts/world/ForestPatch.gd" id="22_forest"]
 [ext_resource type="Script" path="res://scripts/world/ForestVisual.gd" id="23_forestvis"]
+[ext_resource type="Script" path="res://scripts/world/FireballImpactFx.gd" id="24_impactfx"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
 sky_top_color = Color(0.29, 0.42, 0.58, 1)
@@ -232,6 +233,9 @@ enemy_muster = Vector3(0, 0, -525)
 
 [node name="SpellEffects" type="Node3D" parent="World" unique_id=391730597]
 script = ExtResource("5_fx")
+
+[node name="FireballImpact" type="Node3D" parent="World"]
+script = ExtResource("24_impactfx")
 
 [node name="EnemyTowerRig" type="Node3D" parent="World"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, -600)
