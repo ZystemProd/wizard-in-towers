@@ -43,6 +43,12 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/FireballVisual.gd` | `Node3D` | The Fireball in flight: teardrop flame head, soft core, braided trail ribbon, sparks. |
 | `scripts/world/FireballImpactFx.gd` | `Node3D` | Everything seen and heard when a Fireball lands: fire, dust, smoke, scorch, boom; whoosh on cast. |
 | `scripts/world/EnemyCommander.gd` | `Node` | Orders enemy squads to the nearest tower the enemy does not hold yet; releases them to attack the ward when none is left. |
+| `scripts/core/FigurineData.gd` | Resource | One summonable figurine: role, squad size, mana cost, cooldown, delay. |
+| `scripts/core/FigurineLibrary.gd` | static class | The list of figurines (footman, archer). |
+| `scripts/world/Summoner.gd` | `Node3D` | Summons squads for both sides: cooldowns, 5-squad cap, summon points. Never touches mana. |
+| `scripts/world/ManaPool.gd` | `Node` | The enemy's mana: regen, tower income, a reserve for its Fireball. |
+| `scripts/world/Figurine.gd` | `Node3D` | A procedural miniature (footman / archer) for the war-table tray and squad tokens. |
+| `scripts/world/SummonFx.gd` | `Node3D` | Rune circle, light column and burst where a summoned squad appears. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
 | `scripts/ui/ImpactPopups.gd` | `Control` | "×N" / "−N" result popups at Fireball impacts. Created in code by PlayerController. |
 | `scripts/ui/MatchHud.gd` | `Control` | Screen-space ward bars and the Victory/Defeat message. |
@@ -587,6 +593,59 @@ Separation is what keeps a company from converging into a single man, and its
 falloff is `1/distance` rather than linear, because a linear push is far too
 weak at the range that actually matters: two men already overlapping.
 
+### Summoning (Milestone 3)
+
+New squads are summoned with figurines on the war table; the rules are in
+DESIGN.md Milestone 3. The pieces:
+
+- **`FigurineLibrary`** (`scripts/core/`) holds one `FigurineData` per
+  figurine: footman (10 men, 50 mana, 15 s cooldown) and archer (8, 60 mana,
+  20 s), both 3 s summon delay. `role` is a plain int
+  (`FigurineLibrary.ROLE_MELEE` / `ROLE_RANGED`) so `scripts/core` never names
+  `Unit` and headless `--script` runs still compile. `unlocked_by` is the
+  hook for tower bonus figurines (empty for now).
+- **`Summoner`** (`World/Summoner`, group `summoner`) owns cooldowns, the cap
+  (`max_squads` 5 living squads a side, pending summons counted) and where a
+  squad appears. It **never touches mana**: the caller pays, then calls
+  `summon()`. `refusal(team, id)` says why not ("squad cap", "cooldown 4 s",
+  "match over"). Summon points are the team's muster plus every tower it
+  holds; a tower's point sits `capture_radius + tower_clearance` (10 m) from
+  the tower toward that side's home, so a 10×8 m squad lands clear of the
+  capture circle. The point nearest the drop is used; if that tower is lost
+  during the delay the squad falls back to the nearest point still held.
+  It emits `squad_summon_started`, deploys through `UnitSpawner.deploy_squad`
+  after the delay, keeps the formation offsets when ordering the march (like a
+  map order), and emits `squad_summoned`. Friendly squads hold at the drop;
+  enemy squads keep advancing.
+- **Commanders and summons.** `EnemyCommander` only learned a squad was
+  player-ordered when a think saw a destination it had not issued, which
+  failed both ways for summons. So on `squad_summoned` the friendly
+  commander marks the squad manual at once, and the enemy commander records
+  the march as its own order and takes the squad over.
+- **The enemy pays like the player.** `World/EnemyMana` is a `ManaPool`
+  (100, 6/s, +1.5/s per tower held). `EnemyWizard` pays 25 per Fireball from
+  it (the player's `SpellLibrary` cost) and retries every 0.5 s when short;
+  it sets the pool's `reserved` to one Fireball, and summons only spend above
+  that, so summoning never starves the wizard. `EnemyCommander` with
+  `auto_summon` buys F, F, A, F, F, A… at the open tower it would assign, else
+  your ward. The player's mana stays in `PlayerController`.
+- **`SummonFx`** (`World/SummonFx`) plays on `squad_summon_started`: a 14 m
+  rune circle and a 200 m column of light in team colour for the delay, then a
+  flash, shockwave and synthesised thump-and-bell with distance falloff. The
+  sound is rendered once at `_ready` (≈100 ms of script) so the first summon
+  does not hitch.
+- **Figurines** (`scripts/world/Figurine.gd`, art) are built in code: a
+  sword-and-shield footman and a hooded bowman on a 6 cm base, 8.5 cm tall
+  (`SIZE` 1.6; at 3.7 cm they were under 30 px from the table and stopped
+  reading apart). Cost tag, grey-and-cracked when unavailable, cooldown sweep
+  on the base, lift and glow when held. `WarBoard` lays six tray slots along
+  its near (local −X) edge, outside the layer-16 collider; `SquadToken.
+  set_figurine()` swaps a pawn for the same figure at 36%.
+
+Measured headless in the real scene (70 game s, no player input): the enemy
+summoned twice and reached the cap (3 opening + 2), cast 8 Fireballs, and
+its mana never fell below 24. Early on the cap, not mana, paces it.
+
 ### Spawning units while testing
 
 `UnitSpawner` is the only thing that places units, and `DebugSpawnPanel` is a
@@ -783,7 +842,8 @@ Deliberate stubs, not oversights:
 - **The enemy tower is a copy of yours.** Same placeholder shaft and parapet at
   `(0, 0, −600)`. It needs its own silhouette.
 - **The enemy wizard only throws Fireball**, every 8 s at the densest friendly
-  cluster, and never shields or sends reinforcements. Left alone, its fireballs
+  cluster, paying 25 mana from `EnemyMana` like the player, and never
+  shields. Reinforcements come from `EnemyCommander`'s summoning. Left alone, its fireballs
   win the opening fight and the enemy breaks your ward in about two minutes
   (measured headless, no player input) — the player is meant to answer them.
 - **A unit you order holds where it ends up.** `command_move_to` / `command_follow_path`
