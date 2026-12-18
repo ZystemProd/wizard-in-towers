@@ -45,6 +45,7 @@ static var _noise: NoiseTexture2D
 static var _wisps: ImageTexture
 
 var _ribbon: MeshInstance3D
+var _roar: AudioStreamPlayer3D
 var _ribbon_mesh: ArrayMesh
 ## Newest first: { "p": Vector3, "t": float }.
 var _history: Array = []
@@ -139,10 +140,16 @@ func _ready() -> void:
 	add_child(_ribbon)
 
 	embers = _build_sparks(body, head_hdr)
+	_build_roar(body)
 
 
 func _process(delta: float) -> void:
 	_clock += delta
+	if not body.visible and _roar != null and _roar.playing:
+		# Landed: let the roar die away instead of cutting it.
+		_roar.volume_db = move_toward(_roar.volume_db, -60.0, delta * 150.0)
+		if _roar.volume_db <= -59.0:
+			_roar.stop()
 
 	if body.visible:
 		var here := body.global_position
@@ -200,6 +207,24 @@ func _rebuild_ribbon() -> void:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	_ribbon_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays)
+
+
+## A continuous fire roar that rides on the ball, so a ball passing or heading
+## away is heard moving (doppler on). Logarithmic falloff, audible a few
+## hundred metres out.
+func _build_roar(parent: Node3D) -> void:
+	_roar = AudioStreamPlayer3D.new()
+	_roar.name = "Roar"
+	_roar.stream = FireballSound.flight_loop()
+	_roar.volume_db = -4.0
+	_roar.unit_size = 60.0
+	_roar.max_distance = 2500.0
+	_roar.attenuation_model = AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC
+	_roar.max_db = 0.0
+	_roar.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP
+	_roar.pitch_scale = randf_range(0.95, 1.05)
+	parent.add_child(_roar)
+	_roar.play()
 
 
 func _build_core(parent: Node3D, hdr: Color) -> void:
