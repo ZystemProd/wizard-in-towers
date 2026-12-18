@@ -51,11 +51,11 @@ extends Node3D
 @export_range(0.0, 1.0) var scorch_opacity: float = 0.85
 
 @export_group("Audio")
-## Boom loudness at the source, in dB. Positional attenuation then takes it
-## down; this plus unit_size keeps it audible at 400+ m.
-@export var boom_volume_db: float = 12.0
+## Boom gain in dB. Keep at or below 0: the sample is normalised and gain
+## above that clipped. Audibility at 400+ m comes from unit_size.
+@export var boom_volume_db: float = 0.0
 ## Metres at which the boom has fallen to half amplitude (inverse falloff).
-@export var boom_unit_size: float = 220.0
+@export var boom_unit_size: float = 700.0
 @export var boom_max_distance: float = 3500.0
 ## Speed-of-sound lag is distance / this, capped at max_sound_delay. Kept far
 ## below real so the boom still answers the flash.
@@ -67,7 +67,9 @@ const FALLBACK_RADIUS: float = 6.0
 const SAMPLE_RATE: int = 22050
 
 var _scorches: Array[MeshInstance3D] = []
-var _scorch_texture: Texture2D
+var _scorch_textures: Array[Texture2D] = []
+var _blob_a: Texture2D
+var _blob_b: Texture2D
 var _ring_texture: Texture2D
 var _glow_texture: Texture2D
 var _booms: Dictionary = {}
@@ -77,8 +79,10 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
-	_scorch_texture = _radial_texture([0.0, 0.55, 1.0],
-			[Color(0, 0, 0, 1), Color(0.02, 0.015, 0.01, 0.75), Color(0, 0, 0, 0)])
+	for k in 3:
+		_scorch_textures.append(_blob_texture(11 + k * 5, 128, 0.2, 0.2, 0.45))
+	_blob_a = _blob_texture(3, 64, 0.16, 0.1, 0.25)
+	_blob_b = _blob_texture(8, 64, 0.2, 0.05, 0.3)
 	_ring_texture = _radial_texture([0.0, 0.62, 0.86, 1.0],
 			[Color(1, 1, 1, 0), Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
 	_glow_texture = _radial_texture([0.0, 0.5, 1.0],
@@ -138,76 +142,94 @@ func _spawn_flash(root: Node3D, r: float) -> void:
 	light.position.y = r * 0.6
 	root.add_child(light)
 
-	var material := _unshaded(flash_colour, true)
-	material.albedo_color = Color(flash_colour, 1.0)
-	var ball := SphereMesh.new()
-	ball.radius = 1.0
-	ball.height = 2.0
-	ball.radial_segments = 16
-	ball.rings = 8
-	ball.material = material
-	var mesh := _mesh(root, ball)
-	mesh.position.y = r * 0.5
-	mesh.scale = Vector3.ONE * r * 0.5
+	# A soft billboard glow, not a solid sphere: no edge to read as a dome.
+	var material := _unshaded(Color(flash_colour, 1.0), true)
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	material.albedo_texture = _glow_texture
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * 2.0
+	quad.material = material
+	var mesh := _mesh(root, quad)
+	mesh.position.y = r * 0.8
+	mesh.scale = Vector3.ONE * r * 1.2
 
 	var tween := root.create_tween().set_parallel(true)
 	tween.tween_property(light, "light_energy", 0.0, flash_time).set_ease(Tween.EASE_OUT)
-	tween.tween_property(mesh, "scale", Vector3.ONE * r * fire_scale, flash_time)\
+	tween.tween_property(mesh, "scale", Vector3.ONE * r * fire_scale * 2.2, flash_time * 1.3)\
 			.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(material, "albedo_color:a", 0.0, flash_time)
+	tween.tween_property(material, "albedo_color:a", 0.0, flash_time * 1.3)
 	tween.chain().tween_callback(mesh.queue_free)
 	tween.tween_callback(light.queue_free)
 
 
+## Billows: many lumpy puffs thrown out at different speeds, each spinning and
+## growing by its own amount, so the ball never reads as one shape.
 func _spawn_fire(root: Node3D, r: float) -> void:
 	var ramp := Gradient.new()
-	ramp.set_color(0, Color(1.0, 0.95, 0.65, 1.0))
-	ramp.set_color(1, Color(0.1, 0.05, 0.03, 0.0))
-	ramp.add_point(0.25, Color(fire_colour, 0.95))
-	ramp.add_point(0.6, Color(fire_colour.darkened(0.5), 0.6))
+	ramp.set_color(0, Color(1.0, 0.95, 0.65, 0.0))
+	ramp.set_color(1, Color(0.12, 0.06, 0.03, 0.0))
+	ramp.add_point(0.08, Color(1.0, 0.85, 0.5, 0.95))
+	ramp.add_point(0.3, Color(fire_colour, 0.85))
+	ramp.add_point(0.65, Color(fire_colour.darkened(0.55), 0.45))
 
-	var p := _particles(root, _puff_mesh(r * 3.2, true), 70, 1.3, ramp, _grow_curve(0.5, 1.5))
+	var p := _particles(root, _puff_mesh(r * 4.0, true, _blob_a), 110, 1.5, ramp, _grow_curve(0.4, 1.7))
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = r * 0.5
+	p.emission_sphere_radius = r * 0.6
 	p.direction = Vector3.UP
-	p.spread = 70.0
-	p.initial_velocity_min = r * 1.0
-	p.initial_velocity_max = r * 3.0
-	p.gravity = Vector3(0, r * 0.8, 0)
-	p.damping_min = r * 0.8
-	p.damping_max = r * 1.4
-	p.position.y = r * 0.3
+	p.spread = 110.0
+	p.initial_velocity_min = r * 0.6
+	p.initial_velocity_max = r * 4.5
+	p.gravity = Vector3(0, r * 1.2, 0)
+	p.damping_min = r * 0.6
+	p.damping_max = r * 2.0
+	p.angle_min = 0.0
+	p.angle_max = 360.0
+	p.angular_velocity_min = -140.0
+	p.angular_velocity_max = 140.0
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.5
+	p.explosiveness = 0.75
+	p.randomness = 1.0
+	p.position.y = r * 0.4
 	p.emitting = true
 
 
 func _spawn_shockwave(root: Node3D, r: float) -> void:
 	var reach := r * shockwave_reach
-	# Dust kicked up at the front: a ring of puffs thrown outward along the
-	# ground. radial_accel integrates to ~reach over the lifetime.
-	var life := 1.1
+	var life := 1.5
 	var ramp := Gradient.new()
 	ramp.set_color(0, Color(dust_colour, 0.0))
 	ramp.set_color(1, Color(dust_colour, 0.0))
-	ramp.add_point(0.15, Color(dust_colour, 0.8))
-	ramp.add_point(0.6, Color(dust_colour.darkened(0.15), 0.45))
-	var d := _particles(root, _puff_mesh(r * 3.0, false), 48, life, ramp, _grow_curve(0.6, 1.8))
+	ramp.add_point(0.12, Color(dust_colour.lightened(0.1), 0.85))
+	ramp.add_point(0.55, Color(dust_colour, 0.55))
+	var d := _particles(root, _puff_mesh(r * 5.0, false, _blob_b), 80, life, ramp, _grow_curve(0.5, 2.0))
 	d.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
 	d.emission_ring_axis = Vector3.UP
-	d.emission_ring_radius = r * 0.5
-	d.emission_ring_inner_radius = r * 0.4
-	d.emission_ring_height = 0.5
+	d.emission_ring_radius = r * 0.6
+	d.emission_ring_inner_radius = r * 0.3
+	d.emission_ring_height = 1.0
 	d.direction = Vector3.UP
-	d.spread = 8.0
-	d.initial_velocity_min = 2.0
-	d.initial_velocity_max = 5.0
-	d.radial_accel_min = 2.0 * reach / (life * life) * 0.9
-	d.radial_accel_max = 2.0 * reach / (life * life) * 1.1
-	d.gravity = Vector3(0, 1.0, 0)
-	d.position.y = 1.0
+	d.spread = 20.0
+	d.initial_velocity_min = 1.0
+	d.initial_velocity_max = 6.0
+	var a := 2.0 * reach / (life * life)
+	d.radial_accel_min = a * 0.5
+	d.radial_accel_max = a * 1.4
+	d.gravity = Vector3(0, 1.5, 0)
+	d.angle_min = 0.0
+	d.angle_max = 360.0
+	d.angular_velocity_min = -50.0
+	d.angular_velocity_max = 50.0
+	d.scale_amount_min = 0.6
+	d.scale_amount_max = 1.4
+	d.explosiveness = 0.6
+	d.randomness = 1.0
+	d.position.y = 2.0
 	d.emitting = true
 
-	# The shock front itself: a thin bright ring that sweeps out and fades.
-	var material := _unshaded(Color(1.0, 0.92, 0.75, 0.8), false)
+	# The shock front: a thin ring that sweeps out and fades. Ragged so it is
+	# not a perfect circle.
+	var material := _unshaded(Color(1.0, 0.92, 0.75, 0.7), false)
 	material.albedo_texture = _ring_texture
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2, 2)
@@ -215,38 +237,48 @@ func _spawn_shockwave(root: Node3D, r: float) -> void:
 	quad.material = material
 	var ring := _mesh(root, quad)
 	ring.position.y = 1.5
+	ring.rotation.y = _rng.randf() * TAU
 	ring.scale = Vector3.ONE * r * 0.3
 	var tween := root.create_tween().set_parallel(true)
-	tween.tween_property(ring, "scale", Vector3.ONE * reach, 0.8)\
+	tween.tween_property(ring, "scale", Vector3(reach, 1.0, reach * _rng.randf_range(0.85, 1.0)), 0.9)\
 			.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(material, "albedo_color:a", 0.0, 0.8).set_delay(0.15)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.8).set_delay(0.1)
 	tween.chain().tween_callback(ring.queue_free)
 
 
+## A column that churns and leans: puffs born over a couple of seconds, each
+## spinning and growing differently, drifting on a random wind.
 func _spawn_smoke(root: Node3D, r: float, s: float) -> void:
-	var life := 7.0
+	var life := 7.5
 	var height := smoke_height * s
 	var rise := height / life
 	var ramp := Gradient.new()
 	ramp.set_color(0, Color(smoke_colour, 0.0))
-	ramp.set_color(1, Color(smoke_colour.lightened(0.15), 0.0))
-	ramp.add_point(0.08, Color(smoke_colour, 1.0))
-	ramp.add_point(0.7, Color(smoke_colour.lightened(0.08), 0.95))
-	# Puffs are far bigger than the blast so the column reads as one mass
-	# from half a kilometre away.
-	var p := _particles(root, _puff_mesh(r * 5.0, false), 90, life, ramp, _grow_curve(0.7, 2.2))
+	ramp.set_color(1, Color(smoke_colour.lightened(0.2), 0.0))
+	ramp.add_point(0.07, Color(smoke_colour, 0.95))
+	ramp.add_point(0.45, Color(smoke_colour.lightened(0.06), 0.9))
+	ramp.add_point(0.8, Color(smoke_colour.lightened(0.14), 0.5))
+	var p := _particles(root, _puff_mesh(r * 5.0, false, _blob_a), 150, life, ramp, _grow_curve(0.6, 2.3))
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = r * 0.7
+	p.emission_sphere_radius = r * 0.8
 	p.direction = Vector3.UP
-	p.spread = 12.0
-	p.initial_velocity_min = rise * 0.7
-	p.initial_velocity_max = rise * 1.5
+	p.spread = 22.0
+	p.initial_velocity_min = rise * 0.5
+	p.initial_velocity_max = rise * 1.7
 	p.damping_min = 0.0
-	p.damping_max = rise * 0.08
-	p.gravity = Vector3.ZERO
-	# Spread births over time so it is a column, not a ball.
-	p.explosiveness = 0.25
-	p.randomness = 0.6
+	p.damping_max = rise * 0.1
+	var wind := Vector2.from_angle(_rng.randf() * TAU) * rise * _rng.randf_range(0.04, 0.12)
+	p.gravity = Vector3(wind.x, 0.0, wind.y)
+	p.tangential_accel_min = -rise * 0.15
+	p.tangential_accel_max = rise * 0.15
+	p.angle_min = 0.0
+	p.angle_max = 360.0
+	p.angular_velocity_min = -35.0
+	p.angular_velocity_max = 35.0
+	p.scale_amount_min = 0.55
+	p.scale_amount_max = 1.5
+	p.explosiveness = 0.12
+	p.randomness = 1.0
 	p.emitting = true
 
 
@@ -254,8 +286,8 @@ func _spawn_scorch(ground: Vector3, r: float, terrain: ProceduralTerrain) -> voi
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_texture = _scorch_texture
-	material.albedo_color = Color(1, 1, 1, scorch_opacity)
+	material.albedo_texture = _scorch_textures[_rng.randi() % _scorch_textures.size()]
+	material.albedo_color = Color(0.03, 0.025, 0.02, scorch_opacity)
 	material.render_priority = -1
 	var quad := QuadMesh.new()
 	quad.orientation = PlaneMesh.FACE_Y
@@ -292,11 +324,13 @@ func _spawn_boom(root: Node3D, ground: Vector3, kills: int, s: float) -> void:
 		_booms[tier] = _make_boom(tier)
 	var player := AudioStreamPlayer3D.new()
 	player.stream = _booms[tier]
-	player.volume_db = boom_volume_db + minf((s - 1.0) * 6.0, 4.0)
+	# Loudness comes from the wide unit_size, not gain: the sample is
+	# normalised to 0.7 full scale and boosting past 0 dB clipped it.
+	player.volume_db = boom_volume_db + minf((s - 1.0) * 3.0, 2.0)
 	player.unit_size = boom_unit_size
 	player.max_distance = boom_max_distance
 	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-	player.max_db = 9.0
+	player.max_db = 0.0
 	# Distance low-pass would muffle exactly the rumble that should carry.
 	player.attenuation_filter_cutoff_hz = 20500.0
 	player.position.y = 2.0
@@ -333,12 +367,13 @@ func _mesh(parent: Node, mesh: Mesh) -> MeshInstance3D:
 	return instance
 
 
-## A billboarded soft-disc quad for particles, tinted by the colour ramp.
-func _puff_mesh(size: float, additive: bool) -> QuadMesh:
+## A soft billboard quad for particles, tinted by the colour ramp, using one
+## of the lumpy blob textures so no puff is a perfect disc.
+func _puff_mesh(size: float, additive: bool, tex: Texture2D) -> QuadMesh:
 	var m := _unshaded(Color.WHITE, additive)
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	m.vertex_color_use_as_albedo = true
-	m.albedo_texture = _glow_texture
+	m.albedo_texture = tex
 	var q := QuadMesh.new()
 	q.size = Vector2.ONE * size
 	q.material = m
@@ -384,59 +419,80 @@ func _radial_texture(offsets: Array, colours: Array) -> GradientTexture2D:
 
 # --- Synthesised sound -------------------------------------------------------
 
-## Low noise burst with a hard attack over a falling sine thump and a long,
-## darkening rumble. `tier` 0 is a miss, 2 a blast that killed several.
+## Rounded low thump over a warm rumble tail. The noise is low-passed hard (no
+## hiss), the attack is a ~12 ms fade-in (no click), and the result is
+## normalised to 0.7 of full scale so it cannot clip. `tier` 0 is a miss, 2 a
+## blast that killed several.
 func _make_boom(tier: int) -> AudioStreamWAV:
-	var length := 1.6 + 0.8 * tier
+	var length := 2.2 + 0.7 * tier
 	var n := int(length * SAMPLE_RATE)
-	var data := PackedByteArray()
-	data.resize(n * 2)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1234 + tier
-	var low := 0.0
-	var low2 := 0.0
+	var l1 := 0.0
+	var l2 := 0.0
+	var l3 := 0.0
 	var phase := 0.0
+	var peak := 0.0001
 	for i in n:
 		var t := float(i) / SAMPLE_RATE
-		# Noise through two one-pole low-passes whose cutoff falls with time:
-		# bright crack first, then rumble.
-		var cutoff := lerpf(0.35, 0.015, clampf(t / 0.6, 0.0, 1.0))
+		var fade_in := smoothstep(0.0, 0.012, t)
+		# Three cascaded one-pole low-passes: steep roll-off, a dull warm roar.
+		var cutoff := lerpf(0.07, 0.012, clampf(t / 1.2, 0.0, 1.0))
 		var white := rng.randf_range(-1.0, 1.0)
-		low += (white - low) * cutoff
-		low2 += (low - low2) * cutoff
-		var noise_env := minf(t / 0.004, 1.0) * exp(-t * (2.6 - 0.5 * tier))
-		var crack_env := exp(-t * 40.0)
-		var freq := 28.0 + 70.0 * exp(-t * 7.0)
+		l1 += (white - l1) * cutoff
+		l2 += (l1 - l2) * cutoff
+		l3 += (l2 - l3) * cutoff
+		var rumble := l3 * 9.0 * exp(-t * (1.7 - 0.25 * tier))
+		var freq := 34.0 + 46.0 * exp(-t * 6.0)
 		phase += TAU * freq / SAMPLE_RATE
-		var thump := sin(phase) * minf(t / 0.003, 1.0) * exp(-t * 3.2)
-		var v := low2 * 3.2 * noise_env + (white - low) * 0.5 * crack_env + thump * 0.9
-		v = tanh(v * 1.4)
-		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 32000.0))
+		var thump := sin(phase) * exp(-t * 2.6)
+		var v := (rumble * 0.7 + thump * 0.8) * fade_in
+		# Soft saturation rounds peaks instead of clipping them.
+		v = tanh(v)
+		buf[i] = v
+		peak = maxf(peak, absf(v))
+	# Fade the last 150 ms so the tail never ends on a step.
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var tail := int(0.15 * SAMPLE_RATE)
+	for i in n:
+		var g := 0.7 / peak
+		if i > n - tail:
+			g *= float(n - i) / tail
+		data.encode_s16(i * 2, int(clampf(buf[i] * g, -1.0, 1.0) * 32767.0))
 	return _wav(data)
 
 
-## Short rising-then-falling air rush for the cast.
+## Soft air rush for the cast: low-passed noise, slow swell, no sharp edge.
 func _make_whoosh() -> AudioStreamWAV:
-	var length := 0.5
+	var length := 0.6
 	var n := int(length * SAMPLE_RATE)
-	var data := PackedByteArray()
-	data.resize(n * 2)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
-	var low := 0.0
-	var band := 0.0
+	var l1 := 0.0
+	var l2 := 0.0
+	var l3 := 0.0
+	var peak := 0.0001
 	for i in n:
-		var t := float(i) / SAMPLE_RATE
-		var k := t / length
-		# Band-ish noise: a low-passed signal minus a slower one, with the
-		# pass-band sweeping up as the ball leaves the hand.
-		var cutoff := lerpf(0.04, 0.3, k)
+		var k := float(i) / n
+		var cutoff := lerpf(0.03, 0.14, sin(k * PI))
 		var white := rng.randf_range(-1.0, 1.0)
-		low += (white - low) * cutoff
-		band += (low - band) * cutoff * 0.3
-		var env := minf(t / 0.03, 1.0) * pow(1.0 - k, 1.6) * sin(minf(k * 3.0, 1.0) * PI * 0.5)
-		var v := (low - band) * 4.0 * env
-		data.encode_s16(i * 2, int(clampf(v, -1.0, 1.0) * 28000.0))
+		l1 += (white - l1) * cutoff
+		l2 += (l1 - l2) * cutoff
+		l3 += (l2 - l3) * cutoff
+		# Swell in over ~120 ms, ease out: smooth at both ends.
+		var env := smoothstep(0.0, 0.2, k) * pow(1.0 - k, 1.4)
+		var v := l3 * env
+		buf[i] = v
+		peak = maxf(peak, absf(v))
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		data.encode_s16(i * 2, int(buf[i] / peak * 0.5 * 32767.0))
 	return _wav(data)
 
 
@@ -447,3 +503,27 @@ func _wav(data: PackedByteArray) -> AudioStreamWAV:
 	w.stereo = false
 	w.data = data
 	return w
+
+
+## Lobed, noisy-edged soft blob drawn into an Image. `lobes` sets how uneven the
+## outline is; `core` how dense the middle stays; `streaks` adds fine breakup.
+func _blob_texture(seed_value: int, size: int, lobes: float, core: float, streaks: float) -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_value
+	noise.frequency = 1.0
+	var fine := FastNoiseLite.new()
+	fine.seed = seed_value + 7
+	fine.frequency = 1.0
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	for y in size:
+		for x in size:
+			var u := (float(x) + 0.5) / size * 2.0 - 1.0
+			var v := (float(y) + 0.5) / size * 2.0 - 1.0
+			var d := sqrt(u * u + v * v)
+			var ang := atan2(v, u)
+			var limit := 0.62 + lobes * noise.get_noise_2d(cos(ang) * 1.6, sin(ang) * 1.6) \
+					+ lobes * 0.35 * noise.get_noise_2d(cos(ang) * 5.0 + 9.0, sin(ang) * 5.0)
+			var a := 1.0 - smoothstep(limit * core, limit, d)
+			a *= 1.0 - streaks * (fine.get_noise_2d(u * 3.5, v * 3.5) * 0.5 + 0.5)
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(a, 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)
