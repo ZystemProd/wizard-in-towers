@@ -22,6 +22,9 @@
 [ext_resource type="Script" path="res://scripts/world/ForestPatch.gd" id="22_forest"]
 [ext_resource type="Script" path="res://scripts/world/ForestVisual.gd" id="23_forestvis"]
 [ext_resource type="Script" path="res://scripts/world/FireballImpactFx.gd" id="24_impactfx"]
+[ext_resource type="Script" path="res://scripts/world/Summoner.gd" id="25_summoner"]
+[ext_resource type="Script" path="res://scripts/world/ManaPool.gd" id="26_manapool"]
+[ext_resource type="Script" path="res://scripts/world/SummonFx.gd" id="27_summonfx"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
 sky_top_color = Color(0.29, 0.42, 0.58, 1)
@@ -274,16 +277,31 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, -600)
 script = ExtResource("14_ward")
 team = 1
 
-[node name="EnemyWizard" type="Node3D" parent="World"]
+[node name="EnemyWizard" type="Node3D" parent="World" node_paths=PackedStringArray("mana_pool")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 30, -600)
 script = ExtResource("15_wizard")
+mana_pool = NodePath("../EnemyMana")
 
-[node name="EnemyCommander" type="Node" parent="World"]
+[node name="EnemyCommander" type="Node" parent="World" node_paths=PackedStringArray("mana_pool", "summoner")]
 script = ExtResource("20_commander")
+auto_summon = true
+mana_pool = NodePath("../EnemyMana")
+summoner = NodePath("../Summoner")
 
 [node name="FriendlyCommander" type="Node" parent="World"]
 script = ExtResource("20_commander")
 team = 0
+
+[node name="EnemyMana" type="Node" parent="World"]
+script = ExtResource("26_manapool")
+team = 1
+
+[node name="Summoner" type="Node3D" parent="World" node_paths=PackedStringArray("spawner")]
+script = ExtResource("25_summoner")
+spawner = NodePath("../UnitSpawner")
+
+[node name="SummonFx" type="Node3D" parent="World"]
+script = ExtResource("27_summonfx")
 
 [node name="CaptureTowers" type="Node3D" parent="World"]
 
