@@ -69,6 +69,26 @@ enum Focus {
 ## the board fills more of the frame. Restored on leaving.
 @export_range(20.0, 100.0, 1.0) var table_fov_degrees: float = 58.0
 
+@export_group("Feedback")
+## Degrees the camera pitches up when a Fireball leaves the hand. Additive on
+## top of mouse look; it decays back to nothing, so aim never drifts.
+@export var cast_recoil_degrees: float = 1.1
+## Seconds the recoil takes to settle.
+@export var cast_recoil_time: float = 0.25
+## Master switch for explosion shake.
+@export var shake_enabled: bool = true
+## Peak rotation offset in degrees at trauma 1.0 (before squaring).
+@export var shake_max_degrees: float = 4.0
+## Speed of the shake noise.
+@export var shake_frequency: float = 22.0
+## Trauma lost per second. 1.4 means a full hit lasts under a second.
+@export var shake_decay: float = 1.4
+## Distance at which a blast gives trauma 0.5. Trauma = 1 / (1 + (d/this)^2) * 0.9:
+## ~0.88 at 20 m, ~0.1 at 400 m, ~0.01 at 1200 m with the default 130.
+@export var shake_half_distance: float = 130.0
+## Extra trauma per kill, so a massacre shakes harder than a miss.
+@export var shake_per_kill: float = 0.03
+
 @export_group("Resources")
 @export var max_mana: float = 100.0
 @export var mana_regen_per_second: float = 6.0
@@ -150,6 +170,18 @@ var _rest_fov: float = 70.0
 var _look_yaw: float = 0.0
 var _look_pitch: float = 0.0
 
+# Camera feedback offsets, applied to the camera's own local rotation so mouse
+# look (on the pivot) is never touched. The book and map surfaces are children
+# of the camera and rays come from the same camera, so picking stays exactly
+# consistent with what is drawn mid-shake.
+var _camera_rest_rotation: Vector3 = Vector3.ZERO
+var _trauma: float = 0.0
+var _recoil: float = 0.0
+var _shake_noise: FastNoiseLite = null
+var _shake_time: float = 0.0
+var _offset_dirty: bool = false
+var _popups: ImpactPopups = null
+
 
 func _ready() -> void:
 	if camera == null:
@@ -162,6 +194,13 @@ func _ready() -> void:
 		_look_yaw = _rest_rotation_degrees.y
 	if camera != null:
 		_rest_fov = camera.fov
+		_camera_rest_rotation = camera.rotation
+		_shake_noise = FastNoiseLite.new()
+		_shake_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+		_shake_noise.seed = 7
+		_popups = ImpactPopups.new()
+		_popups.camera = camera
+		add_child(_popups)
 
 	if spellbook_surface != null:
 		spellbook = spellbook_surface.get_content() as SpellbookDrawer
@@ -179,6 +218,8 @@ func _ready() -> void:
 
 	# The spellbook announces recognised gestures; we decide what to do with them.
 	GameEvents.gesture_recognized.connect(_on_gesture_recognized)
+	GameEvents.spell_cast.connect(_on_spell_cast_feedback)
+	GameEvents.fireball_detonated.connect(_on_fireball_detonated)
 
 	# The book has run its own _ready (children first), so whether it starts
 	# raised is already settled.
@@ -192,6 +233,7 @@ func _process(delta: float) -> void:
 	_tick_prepared_spell(delta)
 	_update_focus()
 	_update_reticle()
+	_update_camera_feedback(delta)
 
 
 # -----------------------------------------------------------------------------
@@ -865,3 +907,50 @@ func _play_fade() -> void:
 	_fade_rect.modulate.a = 1.0
 	_fade_tween = create_tween()
 	_fade_tween.tween_property(_fade_rect, "modulate:a", 0.0, teleport_fade)
+
+
+# -----------------------------------------------------------------------------
+# Camera feedback: cast recoil and explosion shake
+# -----------------------------------------------------------------------------
+
+func _on_spell_cast_feedback(spell: SpellData, _target: Vector3, _collider: Node) -> void:
+	if spell != null and spell.id == SpellLibrary.FIREBALL:
+		_recoil = 1.0
+
+
+func _on_fireball_detonated(position: Vector3, _radius: float, _caster_team: int,
+		_hits: int, kills: int) -> void:
+	if not shake_enabled or camera == null:
+		return
+	var ratio := camera.global_position.distance_to(position) / maxf(shake_half_distance, 1.0)
+	var amount := 0.9 / (1.0 + ratio * ratio) + shake_per_kill * float(kills)
+	# Shake squares trauma, so adding then clamping keeps stacked blasts bounded.
+	_trauma = minf(1.0, maxf(_trauma, amount) + 0.1 * minf(_trauma, amount))
+
+
+func _update_camera_feedback(delta: float) -> void:
+	if camera == null:
+		return
+	if _trauma <= 0.0 and _recoil <= 0.0:
+		if _offset_dirty:
+			camera.rotation = _camera_rest_rotation
+			_offset_dirty = false
+		return
+	_trauma = maxf(0.0, _trauma - shake_decay * delta)
+	if cast_recoil_time > 0.0:
+		_recoil = maxf(0.0, _recoil - delta / cast_recoil_time)
+	else:
+		_recoil = 0.0
+	_shake_time += delta * shake_frequency
+	var power := _trauma * _trauma * shake_max_degrees
+	var offset := Vector3.ZERO
+	if power > 0.0 and _shake_noise != null:
+		offset = Vector3(
+			_shake_noise.get_noise_2d(_shake_time, 0.0),
+			_shake_noise.get_noise_2d(_shake_time, 100.0),
+			_shake_noise.get_noise_2d(_shake_time, 200.0) * 0.6) * power
+	# Squared ease: kicks hard at the moment of the cast, then settles smoothly.
+	offset.x += cast_recoil_degrees * _recoil * _recoil
+	camera.rotation = _camera_rest_rotation + Vector3(deg_to_rad(offset.x),
+			deg_to_rad(offset.y), deg_to_rad(offset.z))
+	_offset_dirty = true
