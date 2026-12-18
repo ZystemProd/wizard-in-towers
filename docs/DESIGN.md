@@ -388,6 +388,61 @@ reshapes the field, and the field stays changed.
 | 2 | manager | Place the mirrored patches in `Main.tscn`, run `qa`, merge, update `SETUP.md`. |
 | 3 | you | Play it: is ambush fun, and is burning a forest worth the cover you lose? |
 
+## Feedback pass 1 — Fireball feel (agreed 2026-12-18, building)
+
+From a talk with the player about feedback and game feel (prompted by the
+Unite Copenhagen talk "How to design with feedback and game feel in mind").
+The principle, for this game: **short feedback** answers every action
+at once and makes it feel powerful; **long feedback** (towers held, cards
+unlocked, a field scarred by your spells) gives the match a direction. Short
+feedback is the thinnest part of the game today: a Fireball lands as a
+translucent sphere, with no sound, no shake and no visible result. The game
+has no audio at all. Fireball is the signature move, so it goes first.
+
+**What a Fireball should do to the senses, in order:**
+
+1. **Cast:** a snap in the book when the rune is recognised; a small recoil of
+   the camera and a whoosh as the ball leaves the hand.
+2. **Impact:** a bright flash and light, a burst of fire, a dust shockwave
+   ring racing out along the ground, a smoke column readable from 400 m+, and
+   a boom. Shake the camera, scaled by distance and by how much it hit.
+3. **Result:** soldiers in the blast are thrown outward; the killed ones fly.
+   A brief popup at the impact says what it did (e.g. "×3"). A scorch mark
+   stays on the ground for the rest of the match, the long-feedback echo of
+   each cast.
+4. **The enemy's Fireball** gets the same impact and result treatment, so
+   being hit reads as clearly as hitting.
+
+Sounds are generated in code for now, like the placeholder geometry: no audio
+files to license yet. Real sounds replace them later behind the same seam.
+
+**Later, not in this pass:** rune quality scaling the blast (a clean rune
+hits harder and looks bigger, see "Spells"), the same treatment for Shield,
+Lightning and Rally, and long-feedback rewards (tower capture fanfare, cards).
+
+### Contracts (manager, in the code before agents start)
+
+- **Signal** in `GameEvents`: `fireball_detonated(position, radius,
+  caster_team, hits, kills)`, emitted by `SpellEffects` after damage, for
+  both sides' Fireballs.
+- **`Unit.knock_back(from: Vector3, strength: float)`** (`gameplay`): a short
+  outward shove away from `from`; a soldier killed by a blast is flung.
+- **`FireballImpactFx`** (`art`, `scripts/world/FireballImpactFx.gd`): one
+  `Node3D` in `Main.tscn` that listens for `fireball_detonated` (explosion,
+  shockwave, smoke, scorch, boom) and `spell_cast` (launch whoosh).
+  `SpellEffects` stops spawning its sphere flash for Fireball.
+
+### Work split
+
+| Phase | Who | Task |
+|---|---|---|
+| 0 | manager | Signal in `GameEvents`. *(Done.)* |
+| 1 (parallel) | `gameplay` | Emit `fireball_detonated` with hits and kills; drop the Fireball sphere flash; `Unit.knock_back`, death fling; tests. |
+| 1 (parallel) | `art` | `FireballImpactFx`: explosion, ground shockwave, smoke column, lasting scorch, procedural boom and whoosh. |
+| 1 (parallel) | `interface` | Rune-recognised snap in the book; camera recoil on cast; camera shake on `fireball_detonated`; result popup ("×3"). |
+| 2 | manager | `FireballImpactFx` node in `Main.tscn`, `qa`, merge, `SETUP.md`. |
+| 3 | you | Play: does landing a Fireball feel good? |
+
 ## Open questions
 
 - Does the enemy wizard also draw runes (visible to the player), or just cast?

@@ -25,7 +25,7 @@ and is the only one who edits the shared files below. Role agents live in
 |---|---|---|
 | `gameplay` | `scripts/core/`, `Unit.gd`, `Arrow.gd`, `UnitSpawner.gd`, `SpellEffects.gd`, `ForestPatch.gd`, `EnemyWizard.gd`, `EnemyCommander.gd`, `scenes/units/`, `tests/` | ui, player, assets |
 | `interface` | `scripts/player/`, `scripts/ui/` | core, unit logic, assets |
-| `art` | `assets/`, Blender file, `SoldierVisual.gd`, `TowerParapet.gd`, `HealthBar3D.gd`, `ForestVisual.gd` | gameplay and ui scripts |
+| `art` | `assets/`, Blender file, `SoldierVisual.gd`, `TowerParapet.gd`, `HealthBar3D.gd`, `ForestVisual.gd`, `FireballImpactFx.gd` | gameplay and ui scripts |
 | `qa` | nothing (read-only) — runs import, gesture bench, boot test | everything |
 
 **Shared, manager-only files** (the merge-conflict hotspots): `scenes/Main.tscn`,

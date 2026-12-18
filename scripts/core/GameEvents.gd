@@ -101,3 +101,12 @@ signal forest_burned(forest: Node3D)
 ## Unit whenever `Unit.is_hidden()` flips, so the map and war table can drop or
 ## restore its token without polling every frame.
 signal unit_concealment_changed(unit: Node3D, hidden: bool)
+
+# --- Feedback (Fireball feel pass) ---------------------------------------------
+
+## A Fireball (either side's) just exploded and its damage has been applied.
+## `caster_team` is a Unit.Team value. `hits` counts soldiers it damaged and
+## `kills` those it killed, so camera shake, sound and the result popup can
+## scale with how well the spell landed rather than firing the same every time.
+## Emitted by SpellEffects after damage; purely a notification.
+signal fireball_detonated(position: Vector3, radius: float, caster_team: int, hits: int, kills: int)
