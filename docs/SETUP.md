@@ -40,6 +40,7 @@ because it is the one genuinely unusual thing in this codebase.
 | `scripts/world/FireballProjectile.gd` | `Node3D` | The flying Fireball: arc, glow, smoke trail; calls back on arrival. |
 | `scripts/world/ForestPatch.gd` | `Node3D` | A circle of forest cover (group `forests`): `contains()`, `burn()`. Rules only; burned stays burned. |
 | `scripts/world/ForestVisual.gd` | `Node3D` | Child of a ForestPatch: MultiMesh placeholder trees on the terrain, 3 s burn, scorched end state. |
+| `scripts/world/FireballVisual.gd` | `Node3D` | The Fireball in flight: teardrop flame head, soft core, braided trail ribbon, sparks. |
 | `scripts/world/FireballImpactFx.gd` | `Node3D` | Everything seen and heard when a Fireball lands: fire, dust, smoke, scorch, boom; whoosh on cast. |
 | `scripts/world/EnemyCommander.gd` | `Node` | Orders enemy squads to the nearest tower the enemy does not hold yet; releases them to attack the ward when none is left. |
 | `scripts/ui/SquadOrders.gd` | static class | Squad maths for the map: grouping, centroids, formation-keeping orders. |
@@ -473,7 +474,11 @@ The ball in flight is drawn by `FireballVisual` (art): a teardrop head shell
 (`FireballHead.gdshader`, scrolling noise minus a V gradient), an inverted-Fresnel
 core (`FireballCore.gdshader`), a camera-facing trail ribbon with braided wisps
 (`FireballFlame.gdshader`) and a few sparks. Colours are HDR (>1); it looks right
-with WorldEnvironment glow on (see the 2026-12-18 art handoff for settings).
+with WorldEnvironment glow on, which Main.tscn now has (threshold 1.2, so only
+HDR colours bloom; levels 4/5/6 at 0.2/0.4/0.4, intensity 0.5, screen blend).
+The look follows a Godot fireball VFX tutorial (head, core, trail, sparks),
+scaled ~6× so it reads from the tower. Bigger at range: raise `HEAD_RADIUS` and
+`TRAIL_HALF_WIDTH` in `FireballVisual.gd`.
 
 ### Fireball feel (feedback pass 1)
 
