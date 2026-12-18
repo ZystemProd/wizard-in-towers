@@ -446,7 +446,7 @@ Lightning and Rally, and long-feedback rewards (tower capture fanfare, cards).
 | 2 | manager | `FireballImpactFx` node in `Main.tscn`, `qa`, merge, `SETUP.md`. |
 | 3 | you | Play: does landing a Fireball feel good? |
 
-## Milestone 3 — summoning with figurines (idea, 2026-12-18; next up)
+## Milestone 3 — summoning with figurines (decided 2026-12-18; building)
 
 From a talk with the player (2026-12-18): **instead of cards, the army is
 summoned with small figurines that look like the units, placed on the war
@@ -484,32 +484,119 @@ collection of figurines you can field grows with the towers you hold.
 - A **cooldown per figurine type**, so the strongest unit cannot be spammed.
 - The enemy wizard summons by the same rules, so its army grows too.
 
-**Open — decide before building:**
+**Decided (2026-12-18, with the player):**
 
-1. **Where can a figurine be placed?** Anywhere on the table; only on ground
-   you control (home half, around towers you hold); or only at your home
-   muster and towers you hold (summon there, then order it on)?
-2. **Mana cost and timing:** what does a squad cost against a Fireball? Is
-   there a summon delay, and is it the same for every unit?
-3. **Which units exist at first,** and which towers and terrain unlock which
-   figurines (forest → stealthy, river → swimmers, …)?
-4. **Squad cap:** is there a limit on squads in the field (DESIGN says 3–5
-   squads)?
-5. **How does it look:** real carved figurines (`art`, Blender) on the table, or
-   the existing `SquadToken` pieces reused?
-6. **Enemy AI:** how does the enemy choose what and where to summon?
+1. **Placement: drop anywhere, march.** A figurine can be dropped anywhere on
+   the table. The squad appears at the **summon point you hold nearest the
+   drop** (your home muster, or a captured tower) and marches to where the
+   figurine stands. Placing is the summon and the first order in one move,
+   and towers matter as forward summon points.
+2. **Cost and timing:** **Footmen 50 mana, Archers 60** (two Fireballs). A
+   **3 s summon delay** with a visible effect at the summon point. A
+   **cooldown per figurine**: 15 s for Footmen, 20 s for Archers. With no
+   spells cast, that is about one squad every 8–10 s at base regen.
+   Summoned squads are full size: 10 footmen or 8 archers.
+3. **Units: just Footmen and Archers** in the first build. No tower bonus
+   figurines and no loadout picker yet. Unlocks come in a later step, once
+   the loop plays well. Keep the data shaped so a figurine can name a tower
+   that unlocks it.
+4. **Squad cap: 5 living squads a side.** A squad counts until its last
+   soldier dies. A figurine greys out at the cap.
+5. **Look: procedural figurines.** `art` builds a sword-bearer and a bowman
+   in code. They stand in a tray along the table's near edge, each with its
+   mana cost on a tag, and grey out or crack when you cannot afford them (or
+   while cooling down, or at the cap). The squad's token on the board takes
+   the same figure. Carved Blender models come later, behind the same seam.
+6. **Enemy: mirrors the player's pool.** The enemy gets the same mana pool
+   (100 max, 6/s plus 1.5/s per tower held). **Its Fireballs now cost 25**
+   from that pool, and it summons by the same rules (costs, cooldowns, cap,
+   nearest summon point). It summons roughly 2 Footmen for every 1 Archer,
+   aims at the front, and `EnemyCommander` takes the new squad over. Every
+   enemy cast is a squad it did not summon.
 
-Ownership split when built: placing figurines and the tray UI → `interface`
-(war table input, `WarTableTokens`); spawning, costs, cooldowns, unlocks and
-the enemy's summoning → `gameplay` (`UnitSpawner`, `EnemyCommander`);
-figurine models and the summon effect → `art`; contracts (signals such as
-`squad_summoned`) → manager in `GameEvents`.
+Still to watch in play: whether 50/60 crowds out spells; how the cap feels;
+whether the march from home is too long when you hold no towers.
+
+### Contracts (manager, in the code before agents start)
+
+- **Signals** in `GameEvents`:
+  - `summon_requested(figurine_id: StringName, destination: Vector3)`: the
+    player dropped a figurine. Emitted by the war table (`interface`) and
+    answered by `PlayerController`, like `teleport_requested`.
+  - `squad_summon_started(team, figurine_id, origin, destination, delay)`: a
+    summon was paid for and is on its way. `art` plays the summon effect at
+    `origin`. Emitted by `Summoner` for both sides.
+  - `squad_summoned(team, squad_id, figurine_id, units)`: the squad stands on
+    the field. Emitted by `Summoner`.
+  - A refused summon reuses `cast_failed(null, reason)`, the notice path
+    `MatchHud` and the spellbook already show.
+- **`FigurineData`** (`gameplay`, `scripts/core/FigurineData.gd`, Resource):
+  `id: StringName`, `display_name`, `role: int` (`Unit.Role`), `squad_size`,
+  `mana_cost`, `cooldown`, `summon_delay`, `unlocked_by: StringName` (empty =
+  always available; unused for now). **`FigurineLibrary`** (static,
+  `scripts/core/FigurineLibrary.gd`): `all() -> Array[FigurineData]`,
+  `get_figurine(id) -> FigurineData`. Ids: `&"footman"`, `&"archer"`.
+- **`Summoner`** (`gameplay`, `scripts/world/Summoner.gd`): one `Node3D` in
+  `Main.tscn` (`World/Summoner`, group `summoner`), holding a `UnitSpawner`
+  reference. It owns cooldowns, the cap and summon points. It **does not
+  touch mana**: the caller pays.
+  - `refusal(team: int, figurine_id: StringName) -> String`: `""` if allowed,
+    else a short reason ("squad cap", "cooldown 4 s"). Mana is not checked.
+  - `summon(team: int, figurine_id: StringName, destination: Vector3) -> bool`:
+    starts the cooldown, picks the origin, emits `squad_summon_started`,
+    deploys the squad after `summon_delay` through
+    `UnitSpawner.deploy_squad`, orders it to `destination`, and emits
+    `squad_summoned`. A friendly summoned squad counts as player-ordered
+    (`FriendlyCommander` leaves it alone). An enemy one is handed to
+    `EnemyCommander`.
+  - `cooldown_remaining(team, figurine_id) -> float`, `cooldown_fraction(team,
+    figurine_id) -> float` (1 = just used, 0 = ready), `squad_count(team) ->
+    int` (living squads, pending summons included), `max_squads: int = 5`,
+    `summon_origin(team, destination) -> Vector3`.
+- **`ManaPool`** (`gameplay`, `scripts/world/ManaPool.gd`): a `Node` with
+  `team`, `max_mana`, `regen_per_second`, `per_held_tower`, `current`,
+  `can_afford(amount)`, `spend(amount) -> bool`. It is used for the enemy
+  only: `World/EnemyMana`. `EnemyWizard` spends 25 per Fireball from it (and
+  waits if it cannot afford one). `EnemyCommander` with `auto_summon = true`
+  spends the rest on figurines. The player's mana stays in
+  `PlayerController`.
+- **`PlayerController`** (`interface`) answers `summon_requested`: it checks
+  `Summoner.refusal()` and its own mana, spends `mana_cost`, and calls
+  `Summoner.summon(FRIENDLY, …)`. On a refusal it emits `cast_failed(null,
+  reason)`.
+- **`Figurine`** (`art`, `scripts/world/Figurine.gd`): a `Node3D` whose
+  origin is its base. `set_figurine(id: StringName)`, `set_team(team)`,
+  `set_cost(mana: int)`, `set_available(on: bool)` (greyed or cracked when
+  off), `set_cooldown(fraction: float)`, `set_held(on: bool)` (lifted, with a
+  glow), and `pick_radius() -> float`, which the table uses for hit-testing.
+- **`WarBoard`** (`art`) gains the tray: `tray_slot_count() -> int`,
+  `tray_slot_global(index) -> Vector3`. **`SquadToken`** (`art`) gains
+  `set_figurine(id: StringName)`, so a squad's token is the same figure.
+- **`SummonFx`** (`art`, `scripts/world/SummonFx.gd`): one `Node3D` in
+  `Main.tscn` that plays a summoning effect at `origin` for `delay` seconds on
+  `squad_summon_started`, readable from the tower at 600 m+, in team colour.
+- **`WarTableTokens`** (`interface`) runs the tray: it fills it with one
+  `Figurine` per `FigurineLibrary` entry, updates availability from mana,
+  cooldown and cap every frame, and handles press–drag–release from a tray
+  figurine onto the board. A release on the board emits `summon_requested`.
+  A ghost figurine stays where it was dropped until `squad_summoned`.
+
+### Work split
+
+| Phase | Who | Task |
+|---|---|---|
+| 0 | manager | Signals in `GameEvents`. *(Done.)* New files are owned as named in the contracts above. |
+| 1 (parallel) | `gameplay` | `FigurineData`, `FigurineLibrary`, `Summoner`, `ManaPool`; enemy Fireball cost; enemy summoning in `EnemyCommander`; tests (cap, cooldown, origin choice, delayed spawn, enemy summons over time). |
+| 1 (parallel) | `art` | `Figurine`, tray in `WarBoard`, `SquadToken.set_figurine`, `SummonFx`. |
+| 2 | `interface` | Tray input, drag and drop, ghost, availability; `PlayerController` summon handler; a `squad_summoned` notice. Built on the merged phase 1. |
+| 3 | manager | `Summoner`, `EnemyMana`, `SummonFx` in `Main.tscn`; `qa`; merge; `SETUP.md`; headless pacing re-measure. |
+| 4 | you | Play: is summoning quick, and does mana feel tight in a good way? |
 
 ## Open questions
 
 - Does the enemy wizard also draw runes (visible to the player), or just cast?
-- Reinforcements: now summoned by figurines on the war table (Milestone 3).
-  Still open: the six questions listed there.
+- Reinforcements: summoned by figurines on the war table (Milestone 3,
+  rules decided 2026-12-18).
 - Lanes or free movement — decide after the first squad playtest.
 
 ## References worth playing

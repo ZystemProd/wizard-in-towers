@@ -110,3 +110,23 @@ signal unit_concealment_changed(unit: Node3D, hidden: bool)
 ## scale with how well the spell landed rather than firing the same every time.
 ## Emitted by SpellEffects after damage; purely a notification.
 signal fireball_detonated(position: Vector3, radius: float, caster_team: int, hits: int, kills: int)
+
+# --- Summoning with figurines (Milestone 3) -------------------------------------
+# Figurine ids are FigurineLibrary ids (&"footman", &"archer"). Teams are
+# Unit.Team values. Mana is paid by the caller before Summoner.summon(); the
+# Summoner owns cooldowns, the squad cap and where a squad appears.
+
+## The player dropped a figurine on the war table at `destination` (world
+## space). Emitted by the table; PlayerController checks mana and
+## Summoner.refusal(), pays, and calls Summoner.summon(). The table only asks,
+## like teleport_requested. A refusal comes back as cast_failed(null, reason).
+signal summon_requested(figurine_id: StringName, destination: Vector3)
+
+## A summon was paid for and the squad is on its way: it appears at `origin`
+## after `delay` seconds and then marches to `destination`. Emitted by the
+## Summoner for both sides, so the summon effect and the map can show it.
+signal squad_summon_started(team: int, figurine_id: StringName, origin: Vector3, destination: Vector3, delay: float)
+
+## A summoned squad now stands on the field. `units` is an Array of Unit.
+## Emitted by the Summoner once the delay has run out.
+signal squad_summoned(team: int, squad_id: int, figurine_id: StringName, units: Array)
