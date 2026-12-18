@@ -446,7 +446,7 @@ Lightning and Rally, and long-feedback rewards (tower capture fanfare, cards).
 | 2 | manager | `FireballImpactFx` node in `Main.tscn`, `qa`, merge, `SETUP.md`. |
 | 3 | you | Play: does landing a Fireball feel good? |
 
-## Milestone 3 — summoning with figurines (decided 2026-12-18; building)
+## Milestone 3 — summoning with figurines (built and playtested 2026-12-18: summoning "feels good"; snap-to-tower placement and the castle double-click fix accepted)
 
 From a talk with the player (2026-12-18): **instead of cards, the army is
 summoned with small figurines that look like the units, placed on the war
