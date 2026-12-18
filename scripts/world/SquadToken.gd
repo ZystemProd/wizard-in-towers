@@ -9,11 +9,17 @@ extends Node3D
 ##
 ## Look: a pawn (round base, tapering body, head) holding a pole with a
 ## banner that always turns to face the viewer and carries the squad number.
+## After set_figurine() the pawn's body and head give way to the same miniature
+## the player summoned it with (a sword-bearer or a bowman at 36% of the tray size), on
+## the token's own base; the banner, ring and strength display are unchanged.
 ## A glowing ring on the base marks the selected squad. Materials are shared
 ## per team, so 40 tokens cost few draw states.
 
 const FRIENDLY_COLOR := Color(0.22, 0.42, 0.92)
 const ENEMY_COLOR := Color(0.88, 0.24, 0.19)
+
+## Size of the miniature on a token relative to the tray figurine.
+const FIGURE_SCALE := 0.36
 
 ## Shared by every token: one material per team, plus the ring and the wood.
 static var _team_materials: Dictionary = {}
@@ -31,6 +37,8 @@ var _head: MeshInstance3D
 var _banner: MeshInstance3D
 var _label: Label3D
 var _ring: MeshInstance3D
+var _figurine_id: StringName = &""
+var _figurine: Figurine
 
 
 func _ready() -> void:
@@ -38,6 +46,33 @@ func _ready() -> void:
 	set_team(team)
 	set_label(_label_text)
 	set_selected(_selected)
+	set_strength(_strength)
+	set_figurine(_figurine_id)
+
+
+## Shows the summoned miniature (&"footman" or &"archer") in place of the plain
+## pawn. An empty or unknown id keeps the pawn.
+## CONTRACT: may be called at any time; later calls swap the figure.
+func set_figurine(id: StringName) -> void:
+	_figurine_id = id
+	if _body == null:
+		return
+	var known := id == &"footman" or id == &"archer"
+	_body.visible = not known
+	_head.visible = not known
+	if not known:
+		if _figurine != null:
+			_figurine.queue_free()
+			_figurine = null
+		return
+	if _figurine == null:
+		_figurine = Figurine.new()
+		_figurine.scale = Vector3.ONE * FIGURE_SCALE
+		_figurine.position.y = 0.0015
+		add_child(_figurine)
+		_figurine.set_token_mode(true)
+	_figurine.set_figurine(id)
+	_figurine.set_team(team)
 	set_strength(_strength)
 
 
@@ -49,6 +84,8 @@ func set_team(value: int) -> void:
 		return
 	_body.material_override = _team_material(team)
 	_head.material_override = _team_material(team)
+	if _figurine != null:
+		_figurine.set_team(team)
 	_banner.material_override = _banner_material(team)
 
 
@@ -74,6 +111,8 @@ func set_strength(fraction: float) -> void:
 		_body.scale.y = lerpf(0.7, 1.0, _strength)
 		_body.position.y = 0.004 + 0.007 * _body.scale.y
 		_head.position.y = 0.004 + 0.014 * _body.scale.y + 0.004
+	if _figurine != null:
+		_figurine.scale = Vector3(FIGURE_SCALE, FIGURE_SCALE * lerpf(0.75, 1.0, _strength), FIGURE_SCALE)
 
 
 func _build() -> void:
