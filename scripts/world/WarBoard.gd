@@ -15,6 +15,14 @@ extends Node3D
 ## miniature sampled from ProceduralTerrain, a sunken glass river, plank bridges
 ## and small tower pieces tinted by owner. The ink overlay is a second mesh that
 ## hugs the relief (a Decal would skip the transparent glass river).
+##
+## Figurine tray (Milestone 3): a shelf along the near edge, the west edge, local
+## -X, because the wizard stands to the west of the table and faces +X when he
+## leans over it. It sits entirely outside the layer-16 surface collider and has
+## no collider of its own, so ray_to_uv for the board is unaffected. A ray that
+## misses the board but crosses its base plane still gives a uv; the tray slots
+## lie at u < 0. Slot 0 and 1 are nearest the middle and later slots fan out
+## alternately, so the first few figurines sit centred.
 ## Uses GameEvents, so headless --script tests must not name this class.
 
 
@@ -41,6 +49,17 @@ const FOREST_SCORCHED := Color(0.07, 0.06, 0.05)
 @export var world_bounds: Rect2 = Rect2(-750.0, -750.0, 1500.0, 1500.0)
 ## Size of the play surface in metres (x across, z deep).
 @export var surface_size: Vector2 = Vector2(0.9, 0.9)
+
+@export_group("Tray")
+## Figurine slots on the tray. Two are used now; the rest wait for tower bonuses.
+@export_range(4, 10, 1) var tray_slots: int = 6
+## Centre to centre distance of neighbouring slots, metres.
+@export var tray_spacing: float = 0.08
+## Depth of the tray shelf beyond the carved frame, metres.
+@export var tray_depth: float = 0.15
+## Height of the shelf top above the board base, metres. Below the frame bead so
+## the frame is still the highest line of the table.
+@export var tray_top: float = 0.018
 
 @export_group("Relief")
 ## Grid cells per side of the miniature. 128 is about 33k triangles, twice
@@ -97,6 +116,7 @@ func _ready() -> void:
 	_stone_material = _flat_material(STONE, 0.9)
 	_wood = _make_wood()
 	_build_table()
+	_build_tray()
 	_build_collider()
 	GameEvents.tower_owner_changed.connect(_on_tower_owner_changed)
 	if GameEvents.has_signal("forest_burned"):
@@ -170,6 +190,27 @@ func set_overlay_texture(texture: Texture2D) -> void:
 		_overlay_material.albedo_texture = texture
 
 
+## Number of figurine slots on the tray (at least 4).
+## CONTRACT: slot indices are stable; unused ones simply stay empty.
+func tray_slot_count() -> int:
+	return tray_slots
+
+
+## Where a figurine's base stands in slot `index`, in world space (the tray top,
+## so a Figurine placed here sits on the wood). Clamped to the valid range.
+func tray_slot_global(index: int) -> Vector3:
+	return to_global(tray_slot_local(index))
+
+
+## Same as tray_slot_global, in this node's local space.
+func tray_slot_local(index: int) -> Vector3:
+	var i := clampi(index, 0, tray_slots - 1)
+	# 0, 1, 2, 3... -> -0.5, +0.5, -1.5, +1.5 ... slot widths from the middle.
+	var rank := float(i / 2) + 0.5
+	var side := -1.0 if i % 2 == 0 else 1.0
+	return Vector3(_tray_x(), tray_top + 0.0016, side * rank * tray_spacing)
+
+
 ## Board centre in world space, for aiming the camera at it.
 func centre_global() -> Vector3:
 	return to_global(Vector3.ZERO)
@@ -218,6 +259,44 @@ func _build_table() -> void:
 	_box("ApronTop", Vector3(outer_x + 0.01, 0.07, outer_z + 0.01), Vector3(0, -0.06, 0), _wood)
 	_box("StretcherX", Vector3(outer_x - fw, 0.04, 0.035), Vector3(0, -0.62, 0), _wood)
 	_box("StretcherZ", Vector3(0.035, 0.04, outer_z - fw), Vector3(0, -0.62, 0), _wood)
+
+
+func _tray_x() -> float:
+	return -(surface_size.x * 0.5 + frame_width + tray_depth * 0.5)
+
+
+## A shelf on two legs against the west rail, with a round recess under each
+## slot. Purely visual: no collider, entirely outside the board's surface body.
+func _build_tray() -> void:
+	var width := tray_slots * tray_spacing + 0.04
+	var x0 := _tray_x()
+	var slab_h := 0.03
+	_box("TrayTop", Vector3(tray_depth, slab_h, width), Vector3(x0, tray_top - slab_h * 0.5, 0), _wood)
+	# Front lip, so a figurine cannot look like it hangs off the edge.
+	_box("TrayLip", Vector3(0.012, 0.012, width + 0.012), Vector3(x0 - tray_depth * 0.5 + 0.006, tray_top + 0.002, 0), _wood)
+	_box("TraySideN", Vector3(tray_depth, 0.012, 0.012), Vector3(x0, tray_top + 0.002, -width * 0.5 - 0.006), _wood)
+	_box("TraySideS", Vector3(tray_depth, 0.012, 0.012), Vector3(x0, tray_top + 0.002, width * 0.5 + 0.006), _wood)
+	for sz in [-1.0, 1.0]:
+		_box("TrayLeg", Vector3(0.05, 0.88, 0.05), Vector3(x0 - tray_depth * 0.5 + 0.03, tray_top - 0.46, sz * (width * 0.5 - 0.02)), _wood)
+		_box("TrayBracket", Vector3(tray_depth * 0.7, 0.03, 0.025), Vector3(x0 + 0.02, tray_top - slab_h - 0.015, sz * (width * 0.5 - 0.02)), _wood)
+	var felt := _flat_material(Color(0.11, 0.14, 0.1), 1.0)
+	var ring := _flat_material(Color(0.78, 0.58, 0.22), 0.4)
+	for i in tray_slots:
+		var at := tray_slot_local(i) - Vector3(0, 0.0016, 0)
+		for pair in [[0.0345, 0.0007, ring], [0.0322, 0.0011, felt]]:
+			var disc := MeshInstance3D.new()
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = pair[0]
+			cyl.bottom_radius = pair[0]
+			cyl.height = pair[1]
+			cyl.radial_segments = 24
+			cyl.rings = 1
+			disc.mesh = cyl
+			disc.material_override = pair[2]
+			disc.position = at + Vector3(0, pair[1] * 0.5, 0)
+			disc.name = "TraySlot%d" % i
+			add_child(disc)
+			at.y += 0.0004
 
 
 func _build_collider() -> void:
