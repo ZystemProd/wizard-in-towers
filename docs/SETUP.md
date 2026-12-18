@@ -323,15 +323,27 @@ pieces tinted by owner (updated on `tower_owner_changed`), and one
   frame (mana, `Summoner.refusal`, cooldown sweep). The tray has no collider:
   it hit-tests the mouse ray against each slot with `pick_radius()`. Press on
   a figurine to pick it up (allowed even when unavailable, shown dimmed); a
-  glowing copy follows the cursor on the relief; release on the board emits
-  `summon_requested` with the drop mapped through `WarBoard.world_bounds`
-  plus a terrain ray. Release off the board, Escape, right click or leaving
+  glowing copy **snaps to the nearest of `Summoner.summon_points(FRIENDLY)`**
+  (the muster, or a point beside each tower you hold), with a blue
+  `SnapRing` there and a faint line from the cursor; release anywhere on the
+  board emits `summon_requested` with that point, so the squad appears there
+  and holds (playtest change 2026-12-18; it used to march to the drop).
+  Release off the board, Escape, right click or leaving
   the table cancels. `PlayerController._on_summon_requested` checks the
   refusal first, then mana, so a refused drop costs nothing, and shows the
   reason ("not enough mana", "squad cap 5/5", "cooldown 4 s") through
   `cast_failed(null, …)`. A dimmed ghost stands at the drop until
   `squad_summoned` (or the delay plus 2 s). Tokens wear figures: summoned
   squads their figurine, opening squads by role.
+- **Tower pieces are clicked as 3D shapes.** The castle piece is ~6 cm
+  tall, so a click on its top mapped through the base plane landed ~3 cm
+  past its foot, outside the 2 cm select radius, and double-clicking home
+  failed. `PlayerController.pick_table_tower()` now hit-tests left presses
+  against each piece as a vertical cylinder (height 0.036 × scale, radius
+  0.012 × scale; scale 1.7 home, 1.0 capture) and substitutes the foot's uv.
+  Those sizes are copied from `WarBoard._make_tower_piece`: keep them in
+  step. Table routing reads the event position, not
+  `get_mouse_position()`, so tests can drive it with synthetic events.
 - **Seams.** `WarBoard` and `SquadToken` carry a CONTRACT comment: art owns the
   look, interface calls only those public functions. `WarBoard` uses
   `GameEvents`, so headless `--script` tests cannot name it.
