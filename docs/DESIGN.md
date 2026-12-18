@@ -488,11 +488,13 @@ collection of figurines you can field grows with the towers you hold.
 
 **Decided (2026-12-18, with the player):**
 
-1. **Placement: drop anywhere, march.** A figurine can be dropped anywhere on
-   the table. The squad appears at the **summon point you hold nearest the
-   drop** (your home muster, or a captured tower) and marches to where the
-   figurine stands. Placing is the summon and the first order in one move,
-   and towers matter as forward summon points.
+1. **Placement: snaps to your towers.** *(Changed after the first playtest,
+   2026-12-18; was "drop anywhere, march".)* A carried figurine snaps to the
+   nearest of **your summon points**: the castle muster, or a captured tower
+   you hold. That point lights up while you carry it. Dropping it anywhere on
+   the board summons there. The squad appears at that point after the delay
+   and **holds** until you order it. Placing is the summon; ordering is a
+   second step. Towers matter as forward summon points.
 2. **Cost and timing:** **Footmen 50 mana, Archers 60** (two Fireballs). A
    **3 s summon delay** with a visible effect at the summon point. A
    **cooldown per figurine**: 15 s for Footmen, 20 s for Archers. With no
@@ -518,7 +520,8 @@ collection of figurines you can field grows with the towers you hold.
    enemy cast is a squad it did not summon.
 
 Still to watch in play: whether 50/60 crowds out spells; how the cap feels;
-whether the march from home is too long when you hold no towers.
+whether summoning only at towers keeps the front too far from home when
+you hold none.
 
 ### Contracts (manager, in the code before agents start)
 
